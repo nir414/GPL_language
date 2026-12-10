@@ -51,6 +51,11 @@ export interface DependencyCheckInput {
     packages: readonly PackageInput[];
     /** 파일이 쓰는 다른 파일(moduleDependencies) */
     depsOf(filePath: string): readonly RequiredFile[];
+    /**
+     * 파일이 정의하는 Module 이름(소문자 비교). 주어지면 "패키지 범위(ProjectSource + ProjectLibrary 전이) 안에 같은 Module 의
+     * 정의가 있는 대상은 범위 밖 사본으로 해석됐더라도 누락이 아니다" 로 거른다(2026-12-03 LPC 오탐).
+     */
+    modulesOf?(filePath: string): readonly string[];
 }
 
 export type GprFindingCode =
@@ -195,12 +200,27 @@ export function checkPackageDependencies(input: DependencyCheckInput): Dependenc
         const direct = new Set<string>();
         for (const r of p.refs) { if (r.dir) { for (const d of provided(r.dir)) { direct.add(d); } } }
 
+        // 패키지 범위(자기 소스 + ProjectLibrary 전이)가 정의하는 Module — 범위 밖 동명 사본보다 우선한다
+        let scopeModules: Set<string> | undefined;
+        const scopeDefines = (mods: readonly string[]): boolean => {
+            if (!input.modulesOf || mods.length === 0) { return false; }
+            if (!scopeModules) {
+                scopeModules = new Set<string>();
+                for (const f of [...p.sources, ...closure]) {
+                    for (const m of input.modulesOf(f)) { scopeModules.add(m.toLowerCase()); }
+                }
+            }
+            return mods.every(m => scopeModules!.has(m.toLowerCase()));
+        };
+
         // 대상 파일 → 처음 쓰는 소스
         const targets = new Map<string, { file: string; by: string }>();
         for (const s of p.sources) {
             for (const d of deps(s)) {
                 const key = normalizePathKey(d.filePath);
                 if (p.sourceKeys.has(key) || targets.has(key)) { continue; }
+                // 범위 안에 같은 Module 정의가 있으면 이 대상은 범위 밖 사본으로 잘못 해석된 것이다 — 버린다
+                if (!closure.has(key) && scopeDefines(d.modules)) { continue; }
                 targets.set(key, { file: d.filePath, by: s });
             }
         }

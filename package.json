@@ -2009,6 +2009,12 @@
                     "default": true,
                     "description": "If/ElseIf/While/Do While·Until 조건식 안의 `<식>.Split(...).Length` 에 정보 진단(split-length-in-condition)을 표시합니다. 4.2K5 에서 `While s.Split(...).Length < 6` 이 한 번도 돌지 않은 실측 사례(2026-11-13, 원인 미확정)가 있습니다. gpl.diagnostics.compilerChecks 가 꺼져 있으면 표시되지 않습니다."
                 },
+                "gpl.diagnostics.ambiguousPublicReference": {
+                    "scope": "resource",
+                    "type": "boolean",
+                    "default": true,
+                    "description": "모듈 이름 없이 쓴 이름이 자기 모듈·지역·매개변수·자기 클래스 멤버에 없고, 같은 컴파일 단위의 둘 이상의 다른 모듈에 Public 멤버로 있으면 경고(ambiguous-public-reference)를 표시합니다. 제어기는 Compile -772 Ambiguous Public reference 로 거부합니다(실측 GPL 4.2K5, 2026-12-07). 빠른 수정은 후보 모듈별 `Mod.` 한정입니다. gpl.diagnostics.compilerChecks 가 꺼져 있으면 표시되지 않습니다."
+                },
                 "gpl.requiresHeader.mode": {
                     "scope": "resource",
                     "type": "string",

@@ -8,6 +8,7 @@ import {
     planWorkspaceQueries,
     ReferenceScanSession,
     ReferenceSite,
+    runFallbackScan,
     ScanFile,
 } from '../../language/analysis/referenceScan';
 import { resolveReferenceTargetSymbol } from '../../language/analysis/referenceTarget';
@@ -188,6 +189,9 @@ export class GPLReferenceProvider implements vscode.ReferenceProvider {
         let workspaceHits = 0;
         let scopeFallbackHits = 0;
         let scopeFallbackRan = false;
+        let fallbackCancelled = false;
+        let scannedFiles = 0;
+        let unreadableFiles = 0;
 
         const ctorDecl = session.constructorDeclarationRange();
         if (ctorDecl) {
@@ -336,44 +340,37 @@ export class GPLReferenceProvider implements vscode.ReferenceProvider {
                 });
                 const gplFiles = scope.files;
                 const fallbackStartedAt = Date.now();
-                let scannedFiles = 0;
-                let unreadableFiles = 0;
                 const openDocuments = new Map(
                     vscode.workspace.textDocuments
                         .filter(d => d.uri.scheme === 'file')
                         .map(d => [d.uri.fsPath.toLowerCase(), d] as const)
                 );
 
-                // 현재 문서는 이미 스캔했다. Windows 경로는 대소문자가 다를 수 있어(.gpr에서 해석한 경로 vs
-                // 편집기 경로) 무시 비교한다 — 다르게 보면 같은 참조가 두 번 나온다.
-                const currentPathLower = document.uri.fsPath.toLowerCase();
-                for (const uri of gplFiles) {
-                    if (token.isCancellationRequested) {
-                        break;
-                    }
-                    if (uri.fsPath.toLowerCase() === currentPathLower) {
-                        continue;
-                    }
-
-                    let sourceText: string;
-                    try {
-                        // 열린 문서는 저장 전 편집분을 존중하고, 나머지는 디스크에서 직접 읽는다.
-                        // openTextDocument를 쓰면 onDidOpenTextDocument → SymbolCache.updateDocument가 파일마다
-                        // 실행되어 이름 인덱스 재구축과 verbose 로그가 폭주한다.
-                        sourceText = openDocuments.get(uri.fsPath.toLowerCase())?.getText()
-                            ?? await this.symbolCache.readSourceText(uri);
-                    } catch {
-                        unreadableFiles++;
-                        continue;
-                    }
-                    scannedFiles++;
-
-                    const file = scanFileOf(uri, sourceText);
-                    for (const step of planFileScan(plan, 'fallback', uri.fsPath === targetFilePath)) {
-                        scopeFallbackHits += session.scanSourceText(
-                            file, new RegExp(step.pattern, 'gi'), { unqualifiedOnly: step.unqualifiedOnly });
-                    }
-                }
+                // 현재 문서는 이미 스캔했다(runFallbackScan 이 경로 대소문자를 무시하고 뺀다 — 다르게 보면
+                // 같은 참조가 두 번 나온다). 정의 파일을 먼저, 파일은 제한 병렬로 읽어 취소 전에 끝나게 한다.
+                const scanResult = await runFallbackScan({
+                    files: gplFiles.map(u => u.fsPath),
+                    currentPath: document.uri.fsPath,
+                    targetPath: targetFilePath,
+                    word,
+                    prefilterByWord: !plan.isConstructorTarget,
+                    // 열린 문서는 저장 전 편집분을 존중하고, 나머지는 디스크에서 직접 읽는다.
+                    // openTextDocument를 쓰면 onDidOpenTextDocument → SymbolCache.updateDocument가 파일마다
+                    // 실행되어 이름 인덱스 재구축과 verbose 로그가 폭주한다.
+                    read: async fsPath => openDocuments.get(fsPath.toLowerCase())?.getText()
+                        ?? await this.symbolCache.readSourceText(vscode.Uri.file(fsPath)),
+                    isCancelled: () => token.isCancellationRequested,
+                    onFile: (fsPath, sourceText) => {
+                        const file = scanFileOf(vscode.Uri.file(fsPath), sourceText);
+                        for (const step of planFileScan(plan, 'fallback', fsPath === targetFilePath)) {
+                            scopeFallbackHits += session.scanSourceText(
+                                file, new RegExp(step.pattern, 'gi'), { unqualifiedOnly: step.unqualifiedOnly });
+                        }
+                    },
+                });
+                scannedFiles = scanResult.scannedFiles;
+                unreadableFiles = scanResult.unreadableFiles;
+                fallbackCancelled = scanResult.cancelled;
                 this.log(formatFallbackLog({
                     origin: scope.origin,
                     projectDir: scope.projectDir,
@@ -383,6 +380,7 @@ export class GPLReferenceProvider implements vscode.ReferenceProvider {
                     unreadableFiles,
                     elapsedMs: Date.now() - fallbackStartedAt,
                     truncated: scope.truncated,
+                    cancelled: fallbackCancelled,
                 }));
             }
         } catch {
@@ -395,6 +393,7 @@ export class GPLReferenceProvider implements vscode.ReferenceProvider {
             workspaceHits,
             scopeFallbackHits,
             scopeFallbackRan,
+            cancelled: token.isCancellationRequested,
             total: session.sites.length,
             scoped: !!scopeTarget,
             excludedTotal,

@@ -539,7 +539,8 @@ export class GPLDiagnosticProvider {
         };
         const threadEntryWithoutCatch = vscode.workspace.getConfiguration('gpl', document.uri).get<boolean>('diagnostics.threadEntryWithoutCatch', true);
         const splitLengthInCondition = vscode.workspace.getConfiguration('gpl', document.uri).get<boolean>('diagnostics.splitLengthInCondition', true);
-        return findAllCompilerCheckFindings(document.getText(), document.uri.fsPath, this.symbolLookup, { threadEntryWithoutCatch, splitLengthInCondition }).map(f => {
+        const ambiguousPublicReference = vscode.workspace.getConfiguration('gpl', document.uri).get<boolean>('diagnostics.ambiguousPublicReference', true);
+        return findAllCompilerCheckFindings(document.getText(), document.uri.fsPath, this.symbolLookup, { threadEntryWithoutCatch, splitLengthInCondition, ambiguousPublicReference }).map(f => {
             const diagnostic = new vscode.Diagnostic(
                 new vscode.Range(f.line, f.start, f.line, f.end),
                 f.message,

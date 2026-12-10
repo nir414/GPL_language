@@ -121,3 +121,18 @@ test('참조 트레이스: 장부는 상한 이후 줄을 쓰지 않지만 제�
     assert.strictEqual(trace.loggedCount, MAX_OCCURRENCE_LOG_LINES + 10);
     assert.strictEqual(trace.excludedTotal, (MAX_OCCURRENCE_LOG_LINES + 10) / 2);
 });
+
+test('참조 트레이스: 취소된 스캔은 fallback·results 줄에 cancelled=true 를 남긴다', () => {
+    assert.strictEqual(
+        formatFallbackLog({
+            origin: 'project', scannedFiles: 1, totalFiles: 45, hits: 0, unreadableFiles: 0, elapsedMs: 18,
+            truncated: false, cancelled: true,
+        }),
+        '[References] fallback origin=project scanned=1/45 hits=0 unreadable=0 elapsed=18ms truncated=false cancelled=true');
+    assert.strictEqual(
+        formatResultsLog({
+            localHits: 1, workspaceHits: 0, scopeFallbackHits: 0, scopeFallbackRan: true, cancelled: true, total: 1,
+            scoped: false, excludedTotal: 0, exclusionCounts: new Map(), loggedOccurrenceCount: 0,
+        }),
+        '[References] results: local=1, workspace=0, scopeFallback=0, scopeFallbackRan=true, total=1, cancelled=true');
+});

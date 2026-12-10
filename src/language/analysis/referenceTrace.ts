@@ -59,12 +59,15 @@ export interface FallbackLogInput {
     unreadableFiles: number;
     elapsedMs: number;
     truncated: boolean;
+    /** 취소 토큰으로 스캔이 끊겼는지 — `truncated` 는 파일 수 상한 전용이다. */
+    cancelled?: boolean;
 }
 
 export function formatFallbackLog(input: FallbackLogInput): string {
     return `[References] fallback origin=${input.origin}${input.projectDir ? ` dir=${input.projectDir}` : ''} ` +
         `scanned=${input.scannedFiles}/${input.totalFiles} hits=${input.hits} unreadable=${input.unreadableFiles} ` +
-        `elapsed=${input.elapsedMs}ms truncated=${input.truncated}`;
+        `elapsed=${input.elapsedMs}ms truncated=${input.truncated}` +
+        (input.cancelled ? ' cancelled=true' : '');
 }
 
 export const WORKSPACE_FALLBACK_NOTICE = '[References] Workspace scan returned 0. Falling back to cache-based search.';
@@ -81,6 +84,8 @@ export interface ResultsLogInput {
     workspaceHits: number;
     scopeFallbackHits: number;
     scopeFallbackRan: boolean;
+    /** 요청이 취소돼 결과가 불완전할 수 있는지. */
+    cancelled?: boolean;
     total: number;
     /** 출현 판정을 적용했는지(`scopeTarget` 이 있는지). */
     scoped: boolean;
@@ -93,6 +98,7 @@ export function formatResultsLog(input: ResultsLogInput): string {
     const { excludedTotal, exclusionCounts } = input;
     return `[References] results: local=${input.localHits}, workspace=${input.workspaceHits}, scopeFallback=${input.scopeFallbackHits}, ` +
         `scopeFallbackRan=${input.scopeFallbackRan}, total=${input.total}` +
+        (input.cancelled ? ', cancelled=true' : '') +
         (input.scoped
             ? `, excluded=${excludedTotal}` +
                 (excludedTotal ? ` (${[...exclusionCounts].map(([r, n]) => `${r}=${n}`).join(', ')})` : '') +

@@ -682,7 +682,7 @@ Public Function ReadFeedback() As FeedbackResult      ' ❌ -741 — 반환형�
 
 - 모듈 LRL 의 클래스에서 `HomeMode = HOME_NEG_LIMIT` 라고 쓰자, 같은 이름 Public 상수가 다른 두 모듈(LRS, DAX — DAX 쪽은 LRS 값을 받는 별칭)에 있어
   컴파일 `-772` 였다. `LRS.HOME_NEG_LIMIT` 로 한정하자 통과했다(2026-12-07 Bio 실측, 테스트 제어기). 자기 모듈에 정의된 이름은 한정 없이 써도 된다.
-- 다른 모듈 값을 받는 별칭 Const 를 만들면 그 이름은 한정해서 쓴다. 확장은 같은 컴파일 단위의 두 모듈 이상에서 해석되는 한정 없는 이름을 경고한다.
+- 다른 모듈 값을 받는 별칭 Const 를 만들면 그 이름은 한정해서 쓴다. 확장은 같은 컴파일 단위의 두 모듈 이상에서 해석되는 한정 없는 이름을 경고 `ambiguous-public-reference` 로 알리고 후보별 `Mod.` 한정 빠른 수정을 준다(`gpl.diagnostics.ambiguousPublicReference`, 기본 켜짐).
 
 ## 0-20. 문자열 비교·검색의 실측 함정 — NUL, 길이가 같은 긴 글의 `=`
 

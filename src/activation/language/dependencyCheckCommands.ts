@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { isPathUnder, normalizeDirKey, normalizePathKey } from '../../util/pathKey';
+import { GPLParser, GPLSymbolKind } from '../../language/syntax/gplParser';
 import type { RequiredFile } from '../../language/analysis/moduleDependencies';
 import { checkPackageDependencies, GprFinding, GprFix } from '../../project/gpr/dependencyCheck';
 import { buildPackageInputs, findCompileRootGpr } from '../../project/gpr/dependencyModel';
@@ -89,6 +90,11 @@ export function registerDependencyCheck(host: ExtensionHost, ensureIndexed: (rea
                     const text = texts.get(k);
                     if (text === undefined) { return []; }
                     return depsCache.getOrCompute(k, text, generationAtStart, () => computeFileDependencies(text, f, lookup));
+                },
+                modulesOf: f => {
+                    const text = texts.get(normalizePathKey(f));
+                    return text === undefined ? [] : GPLParser.parseDocument(text, f)
+                        .filter(sym => sym.kind === GPLSymbolKind.Module).map(sym => sym.name);
                 },
             });
             publish(key, rootGpr, unitDirs, result.gprFindings, result.layerFindings);

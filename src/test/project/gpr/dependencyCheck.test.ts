@@ -169,3 +169,34 @@ test('dependencyCheck: 규칙 줄 파싱 — 화살표 오른쪽 / 구분, 세�
     assert.deepStrictEqual([...rules.groups.values()], ['App', 'Config', 'Gantry', 'Lib']);
     assert.strictEqual(parseLayerRules("' Dependencies are listed below"), undefined);
 });
+
+test('dependencyCheck: 범위 안에 같은 Module 정의가 있으면 범위 밖 동명 사본은 누락 후보가 아니다 — 진짜 누락은 유지', () => {
+    const dir = path.resolve(os.tmpdir(), 'gpl-scope-pkg');
+    const own = (n: string): string => path.join(dir, n);
+    const outside = path.join(path.dirname(dir), 'gpl-scope-outside', 'StringUtils.gpl');
+    const missing = path.join(path.dirname(dir), 'gpl-scope-outside', 'Lost.gpl');
+    const pkg = {
+        gprPath: own('Project.gpr'),
+        text: gpr('gpl-scope-pkg', [src('Core_Text.gpl'), src('Use.gpl')]),
+        sources: [own('Core_Text.gpl'), own('Use.gpl')],
+        refs: [], closureDirs: [],
+    };
+    const required = (filePath: string, modules: string[]) => ({
+        filePath, fileName: path.basename(filePath), modules, items: [], firstUse: { line: 0, character: 0 },
+    });
+    const defined: Record<string, string[]> = {
+        [own('Core_Text.gpl').toLowerCase()]: ['StringUtils'],
+        [outside.toLowerCase()]: ['StringUtils'],
+        [missing.toLowerCase()]: ['Lost'],
+    };
+    const base = {
+        rootGprPath: pkg.gprPath, packages: [pkg],
+        depsOf: (f: string) => f === own('Use.gpl') ? [required(outside, ['StringUtils']), required(missing, ['Lost'])] : [],
+    };
+    const withScope = checkPackageDependencies({ ...base, modulesOf: f => defined[f.toLowerCase()] ?? [] });
+    const codes = withScope.gprFindings.filter(f => f.code === 'source-missing');
+    assert.strictEqual(codes.length, 1, codes.map(f => f.message).join('\n'));
+    assert.ok(codes[0].message.includes('Lost.gpl'), '범위에 없는 Module 은 누락으로 남는다');
+    const legacy = checkPackageDependencies(base).gprFindings.filter(f => f.code === 'source-missing');
+    assert.strictEqual(legacy.length, 2, 'modulesOf 가 없으면 종전 동작');
+});

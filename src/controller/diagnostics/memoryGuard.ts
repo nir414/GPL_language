@@ -30,7 +30,7 @@ export function needsMemoryGuard(command: string): boolean {
     return /^\s*(?:Compile|Start)\b/i.test(command);
 }
 
-const GUIDANCE = ' /GPL 잔존 파일과 로드된 프로젝트를 확인하세요. 배포는 memoryGuard.autoUnload(기본 켬)가 정지 뒤 Unload 로 회수합니다. Unload 뒤에는 수 분간 명령 채널이 응답하지 않을 수 있습니다.';
+const GUIDANCE = ' /GPL 잔존 파일과 로드된 프로젝트를 확인하세요. 배포는 memoryGuard.autoUnload(기본 켬)가 정지 뒤 Unload 로 회수합니다. Unload 뒤에는 수 분간 명령 채널이 응답하지 않을 수 있습니다. 같은 라이브러리를 쓰는 실행 프로젝트를 Unload 없이 연달아 Compile 하면 메모리가 모자라 Compile 중 명령 콘솔이 끊긴 사례가 있습니다(실측 0.18.1, Bio 2026-12-07).';
 
 export function assessMemory(raw: string, options: MemoryGuardOptions = DEFAULT_MEMORY_GUARD): MemoryPrecheck {
     const criticalMb = Number.isFinite(options.criticalMb) && options.criticalMb >= 0 ? options.criticalMb : DEFAULT_MEMORY_GUARD.criticalMb;

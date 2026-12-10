@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { test } from '../../harness';
 import {
-    collectLibraryVcs, normalizeSvnUrl, parseInfoItem, parseStatusQ, parseSvnExternals, resolveExternalUrl, svnTarget, versionLabelFromUrl,
+    collectLibraryVcs, normalizeSvnUrl, parseInfoItem, parseStatusXml, parseSvnExternals, resolveExternalUrl, svnTarget, versionLabelFromUrl,
 } from '../../../controller/deployment/libraryVcs';
 import type { LibraryVcsInfo, SvnRunner } from '../../../controller/deployment/libraryVcs';
 import {
@@ -53,21 +53,36 @@ test('libraryVcs: resolveExternalUrl·normalizeSvnUrl — 속성이 걸린 폴�
     assert.strictEqual(versionLabelFromUrl('https://h/Lib/v2/PaL'), 'v2');
 });
 
-test('libraryVcs: parseInfoItem·parseStatusQ — 변경(M·A·D·R·C·!·~, 속성 변경)만 세고 externals(X)·안내 줄은 세지 않는다', () => {
+/** `svn status --xml` 출력 흉내 — 항목은 `[item, props, path]`. */
+function statusXml(entries: Array<[string, string, string]>): string {
+    const body = entries.map(([item, props, p]) => `<entry path="${p}"><wc-status item="${item}" props="${props}"></wc-status></entry>`).join('');
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<status><target path=".">${body}</target></status>\n`;
+}
+
+test('libraryVcs: parseInfoItem·parseStatusXml — 변경(modified·added·deleted·missing…, 속성 변경)만 세고 externals·무시 항목은 세지 않는다', () => {
     assert.strictEqual(parseInfoItem('5405\r\n'), '5405');
     assert.strictEqual(parseInfoItem('  \n'), undefined);
-    const out = [
-        'M       PaL\\Core_Log.gpl',
-        ' M      PaL\\Project.gpr',
-        'A       PaL\\New.gpl',
-        '!       PaL\\Gone.gpl',
-        'X       PaL\\ext',
-        '',
-        'Performing status on external item at \'PaL\\ext\':',
-    ].join('\n');
-    const s = parseStatusQ(out);
+    const base = path.resolve('/ws/projects/PaL');
+    const out = statusXml([
+        ['modified', 'none', path.join(base, 'Core_Log.gpl')],
+        ['normal', 'modified', path.join(base, 'Project.gpr')],
+        ['added', 'none', path.join(base, 'New.gpl')],
+        ['missing', 'none', path.join(base, 'Gone.gpl')],
+        ['external', 'none', path.join(base, 'ext')],
+        ['ignored', 'none', path.join(base, 'obj')],
+    ]);
+    const s = parseStatusXml(out, base);
     assert.strictEqual(s.count, 4);
-    assert.deepStrictEqual(s.files, ['PaL\\Core_Log.gpl', 'PaL\\Project.gpr', 'PaL\\New.gpl', 'PaL\\Gone.gpl']);
+    assert.deepStrictEqual(s.files, ['Core_Log.gpl', 'Project.gpr', 'New.gpl', 'Gone.gpl'].map(n => path.join('PaL', n)));
+});
+
+test('libraryVcs: parseStatusXml — 한글 경로(UTF-8 바이트)와 XML 엔티티가 그대로 나오고 라이브러리 폴더 기준 상대 경로로 줄인다', () => {
+    const base = path.resolve('/업무 관련/Bio/projects/PaL');
+    // 가짜 svn 실행기가 내는 바이트를 UTF-8 로 읽은 것과 같다 — CP949 텍스트 출력이라면 이 경로가 깨졌다.
+    const bytes = Buffer.from(statusXml([['modified', 'none', `${path.join(base, '모션 & 제어.gpl')}`.replace('&', '&amp;')]]), 'utf8');
+    const s = parseStatusXml(bytes.toString('utf8'), base);
+    assert.deepStrictEqual(s, { count: 1, files: [path.join('PaL', '모션 & 제어.gpl')] });
+    assert.ok(!s.files[0].includes('\uFFFD'));
 });
 
 /** 장비 projects 폴더에 PaL(고정)·Gantry(따라가기) 가 externals 로 걸린 상태를 흉내 내는 svn 실행기. */
@@ -87,7 +102,7 @@ function fakeSvn(opts: { pinnedRevision?: number; palUrl?: string; modified?: st
                 ? { ok: true, stdout: '../../Lib/v2/PaL@5405 PaL\n../../Lib/v2/Gantry Gantry\n' }
                 : { ok: true, stdout: '' };
         }
-        if (cmd === 'status') { return { ok: true, stdout: t.endsWith('Gantry') ? (opts.modified ?? '') : '' }; }
+        if (cmd === 'status') { return { ok: true, stdout: t.endsWith('Gantry') ? (opts.modified ?? statusXml([])) : statusXml([]) }; }
         return { ok: false, stdout: '' };
     };
 }
@@ -99,21 +114,21 @@ test('libraryVcs: collectLibraryVcs — 고정(pinned)·따라가기(following)�
         kind: 'svn', url: 'file:///repo/trunk/V2/Lib/v2/PaL', revision: 5405, mode: 'pinned', peg: 5405,
         modifiedFiles: 0, expectedUrl: 'file:///repo/trunk/V2/Lib/v2/PaL',
     });
-    const mod = 'M       Gantry\\A.gpl\nM       Gantry\\B.gpl\nM       Gantry\\C.gpl\n';
+    const mod = statusXml(['A', 'B', 'C'].map(n => ['modified', 'none', path.join(projects, 'Gantry', `${n}.gpl`)] as [string, string, string]));
     const gantry = await collectLibraryVcs(path.join(projects, 'Gantry'), fakeSvn({ modified: mod }));
     assert.strictEqual(gantry?.mode, 'following');
     assert.strictEqual(gantry?.modifiedFiles, 3);
     assert.strictEqual(gantry?.peg, undefined);
     assert.strictEqual(await collectLibraryVcs(path.join(projects, 'PaL'), fakeSvn({ fail: true })), null);
     const none = await collectLibraryVcs(path.join(projects, 'Other'), async (args) => (args[0] === 'info'
-        ? { ok: true, stdout: args[2] === 'url' ? 'https://h/x/Other\n' : '7\n' } : { ok: args[0] === 'status', stdout: '' }));
+        ? { ok: true, stdout: args[2] === 'url' ? 'https://h/x/Other\n' : '7\n' } : { ok: args[0] === 'status', stdout: args[0] === 'status' ? statusXml([]) : '' }));
     assert.strictEqual(none?.mode, 'none');
 });
 
 test('libraryProvenance: 한 줄 요약 — libs PaL v2@r5405(pinned) · Gantry v2@HEAD+3M', async () => {
     const projects = path.resolve('/ws/101/projects');
     const pal = await collectLibraryVcs(path.join(projects, 'PaL'), fakeSvn());
-    const mod = 'M       Gantry\\A.gpl\nM       Gantry\\B.gpl\nM       Gantry\\C.gpl\n';
+    const mod = statusXml(['A', 'B', 'C'].map(n => ['modified', 'none', path.join(projects, 'Gantry', `${n}.gpl`)] as [string, string, string]));
     const gantry = await collectLibraryVcs(path.join(projects, 'Gantry'), fakeSvn({ modified: mod }));
     const rec = (name: string, vcs: LibraryVcsInfo | null) => buildLibraryProvenance({ name, localPath: '/x', vcs, uploaded: { files: 1, sha256: 'x' } });
     assert.strictEqual(describeLibraries([rec('PaL', pal), rec('Gantry', gantry)]), 'libs PaL v2@r5405(pinned) · Gantry v2@HEAD+3M');

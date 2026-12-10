@@ -308,3 +308,13 @@ test('Property: 분기/계산이 있는 getter·Set만 있는 프로퍼티는 ge
     assert.strictEqual(loc.getterReturnExpr, 'm_loc');
     assert.strictEqual(loc.returnType, 'Location');
 });
+
+test('묶음 선언 `a, b As T` — 모든 이름이 T 를 받는다(모듈 필드·클래스 필드·지역, 실측 2026-12-09 Bio: 앞 이름도 Integer)', () => {
+    const text = [
+        'Module M', 'Public x, y As Integer', 'Class C', 'Public f, g As String', 'End Class',
+        'Public Sub S()', 'Dim n, j As Double', 'End Sub', 'End Module',
+    ].join('\n');
+    const types = new Map(GPLParser.parseDocument(text, 'C:\\a.gpl', { includeLocals: true })
+        .filter(s => s.kind === 'variable').map(s => [s.name, s.returnType]));
+    assert.deepStrictEqual([...types], [['x', 'Integer'], ['y', 'Integer'], ['f', 'String'], ['g', 'String'], ['n', 'Double'], ['j', 'Double']]);
+});

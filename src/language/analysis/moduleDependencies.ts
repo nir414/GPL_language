@@ -126,7 +126,7 @@ const isProcedureKind = (k: GPLSymbolKind | string): boolean =>
     k === GPLSymbolKind.Sub || k === GPLSymbolKind.Function || k === GPLSymbolKind.Property;
 
 /** 다른 모듈에서 한정자 없이 보이는가 — Private 이거나, 수식어 없는 모듈 변수(`Dim`)·상수는 보이지 않는다. */
-function visibleFromOtherModule(s: GPLSymbol): boolean {
+export function visibleFromOtherModule(s: GPLSymbol): boolean {
     if (s.accessModifier === 'private') { return false; }
     if (s.accessModifier === 'public') { return true; }
     return isProcedureKind(s.kind) || s.kind === GPLSymbolKind.Class || s.kind === GPLSymbolKind.Delegate;

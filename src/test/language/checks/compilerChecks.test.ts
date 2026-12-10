@@ -330,3 +330,55 @@ test('compilerChecks: 깨끗한 소스는 결과가 없다', () => {
     );
     assert.deepStrictEqual(codes(text), []);
 });
+
+// ─── -772 Ambiguous Public reference (inbox 2026-12-07 Bio) ───
+
+const AMBIG_LIB = {
+    'LRS.gpl': src('Module LRS', '    Public Const HOME_NEG_LIMIT As Integer = 3', '    Public Const ONLY_LRS As Integer = 1', 'End Module'),
+    'DAX.gpl': src('Module DAX', '    Public Const HOME_NEG_LIMIT As Integer = 3', 'End Module'),
+};
+
+test('-772: 한정 없이 쓴 Public 상수가 다른 두 모듈에 있으면 warning, 후보별 한정 빠른 수정', () => {
+    const text = src(
+        'Module LRL',
+        '    Public Class Dev',
+        '        Public Sub Go()',
+        '            HomeMode = HOME_NEG_LIMIT',
+        '            HomeMode = LRS.HOME_NEG_LIMIT',
+        '            HomeMode = ONLY_LRS',
+        '        End Sub',
+        '    End Class',
+        'End Module',
+    );
+    const found = only(text, 'ambiguous-public-reference', lookupOf(AMBIG_LIB));
+    assert.strictEqual(found.length, 1);
+    assert.strictEqual(found[0].line, 3);
+    assert.strictEqual(found[0].severity, 'warning');
+    assert.ok(found[0].message.includes('DAX, LRS') && found[0].message.includes('-772'));
+    assert.deepStrictEqual(found[0].fixes?.map(f => f.newText), ['DAX.HOME_NEG_LIMIT', 'LRS.HOME_NEG_LIMIT']);
+});
+
+test('-772: 자기 모듈(다른 파일 포함)·지역·매개변수·감싸는 클래스 멤버·선언 머리·주석·문자열은 알리지 않는다', () => {
+    const lib = {
+        ...AMBIG_LIB,
+        'LRL2.gpl': src('Module LRL', '    Public Const HOME_NEG_LIMIT As Integer = 9', 'End Module'),
+    };
+    const own = src('Module LRL', '    Sub A()', '        x = HOME_NEG_LIMIT', '    End Sub', 'End Module');
+    assert.deepStrictEqual(only(own, 'ambiguous-public-reference', lookupOf(lib)), [], '감싸는 모듈의 다른 파일 정의');
+    const local = src('Module M', '    Sub A(HOME_NEG_LIMIT As Integer)', '        x = HOME_NEG_LIMIT', '    End Sub', 'End Module');
+    assert.deepStrictEqual(only(local, 'ambiguous-public-reference', lookupOf(AMBIG_LIB)), [], '매개변수');
+    const misc = src(
+        'Module M', '    Sub A()', "        ' HOME_NEG_LIMIT", '        s = "HOME_NEG_LIMIT"', '        y = DAX.HOME_NEG_LIMIT',
+        '        With obj', '            .HOME_NEG_LIMIT = 1', '        End With', '    End Sub', 'End Module',
+    );
+    assert.deepStrictEqual(only(misc, 'ambiguous-public-reference', lookupOf(AMBIG_LIB)), [], '주석·문자열·점 뒤');
+    const cls = src('Module M', '    Class C', '        Sub A()', '            x = HOME_NEG_LIMIT', '        End Sub', '    End Class', 'End Module');
+    const withMember = { ...AMBIG_LIB, 'C.gpl': src('Module M', '    Class C', '        Public HOME_NEG_LIMIT As Integer', '    End Class', 'End Module') };
+    assert.deepStrictEqual(only(cls, 'ambiguous-public-reference', lookupOf(withMember)), [], '감싸는 클래스 멤버(다른 파일 정의)');
+    assert.strictEqual(only(cls, 'ambiguous-public-reference', lookupOf(AMBIG_LIB)).length, 1, '클래스 안에서도 모호하면 알린다');
+    assert.deepStrictEqual(only(cls, 'ambiguous-public-reference', lookupOf(AMBIG_LIB, () => false)), [], '다른 컴파일 단위는 후보가 아니다');
+    assert.deepStrictEqual(only(cls, 'ambiguous-public-reference'), [], '조회가 없으면 알리지 않는다');
+    assert.deepStrictEqual(
+        findCompilerCheckFindings(cls, 'Main.gpl', lookupOf(AMBIG_LIB), { ambiguousPublicReference: false })
+            .filter(f => f.code === 'ambiguous-public-reference'), [], '설정으로 끌 수 있다');
+});

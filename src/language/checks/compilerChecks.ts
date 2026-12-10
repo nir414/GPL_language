@@ -26,6 +26,7 @@
  * | `thread-entry-without-catch` | `New Thread("Mod.Proc", …)` 의 같은 파일 진입점 본문에 Catch 없음 → 잡히지 않은 예외로 스레드 Error | information |
  * | `exit-property-rejected` | `Exit Property`(문서상 구문) → Get·Set 모두 Compile -719(2026-11-13 실측) | error |
  * | `statement-separator-colon` | `A() : b = 1` 처럼 `:` 로 문장 여럿 → Compile -722(2026-11-13 실측, 줄 머리 라벨 제외) | error |
+ * | `ambiguous-public-reference` | 모듈 이름 없이 쓴 Public 이름이 둘 이상의 다른 모듈에 있음 → -772(2026-12-07 Bio 실측). 후보별 한정 빠른 수정 | warning |
  * (`missing-final-newline` 부터는 `fileChecks.ts`, `findAllCompilerCheckFindings` 가 합친다. `addressof-…` 부터 `mid-temporary-argument` 까지는 `delegateChecks.ts`, `string-field-empty-init` 은 `memoryChecks.ts`)
  *
  * 다른 파일의 심볼(라이브러리 프로젝트 포함)은 `CompilerSymbolLookup` 으로 받는다 — `SymbolCache` 가 구조적으로 맞는다.
@@ -39,6 +40,7 @@ import { buildMappedLines, findStringLiterals, splitCallArgs, stripComment, toPh
 import { findDelegateCheckFindings } from './delegateChecks';
 import { findMemoryCheckFindings } from './memoryChecks';
 import { FileCheckOptions, findFileCheckFindings } from './fileChecks';
+import { findAmbiguousPublicFindings } from './ambiguousPublic';
 import { normalizePathKey } from '../../util/pathKey';
 
 export type CompilerCheckSeverity = 'error' | 'warning' | 'information';
@@ -63,7 +65,8 @@ export type CompilerCheckCode =
     | 'create-directory-device-root'
     | 'thread-entry-without-catch'
     | 'exit-property-rejected'
-    | 'statement-separator-colon';
+    | 'statement-separator-colon'
+    | 'ambiguous-public-reference';
 
 export interface CompilerCheckFinding {
     /** 물리 줄·열(0 기준). end 는 같은 줄의 끝 열(배타). */
@@ -75,6 +78,14 @@ export interface CompilerCheckFinding {
     message: string;
     /** 빠른 수정 — 진단 범위(line·start·end)를 `newText` 로 치환한다(빈 문자열이면 삭제). 없으면 빠른 수정이 없는 진단. */
     fix?: { title: string; newText: string };
+    /** 빠른 수정이 여럿인 진단(후보별 한정 등) — 모두 진단 범위를 치환한다. 첫째가 기본 제안이 아니다(`fix` 와 따로 쓴다). */
+    fixes?: { title: string; newText: string }[];
+}
+
+/** 컴파일러 검사 선택 — 설정 `gpl.diagnostics.*` 에서 온다. */
+export interface CompilerCheckOptions extends FileCheckOptions {
+    /** `ambiguous-public-reference` 를 낼지(기본 true). */
+    ambiguousPublicReference?: boolean;
 }
 
 /** 다른 파일의 심볼 조회 — `SymbolCache`/`SymbolIndex` 가 그대로 만족한다. */
@@ -535,7 +546,9 @@ function checkJogSpeed(ctx: CheckContext, out: CompilerCheckFinding[]): void {
  * 문서 하나의 실기 확인 컴파일러·제어기 사실 검사. 결과는 줄·열 순.
  * `lookup` 이 있으면 같은 컴파일 단위(참조 라이브러리 포함)의 다른 파일 심볼도 본다.
  */
-export function findCompilerCheckFindings(content: string, filePath: string, lookup?: CompilerSymbolLookup): CompilerCheckFinding[] {
+export function findCompilerCheckFindings(
+    content: string, filePath: string, lookup?: CompilerSymbolLookup, options: CompilerCheckOptions = {},
+): CompilerCheckFinding[] {
     const ctx = new CheckContext(content, filePath, lookup);
     const out: CompilerCheckFinding[] = [];
     checkOverloadReturnTypes(ctx, out);
@@ -548,13 +561,14 @@ export function findCompilerCheckFindings(content: string, filePath: string, loo
     checkJogSpeed(ctx, out);
     out.push(...findDelegateCheckFindings(content, filePath, lookup));
     out.push(...findMemoryCheckFindings(content, filePath));
+    if (options.ambiguousPublicReference !== false) { out.push(...findAmbiguousPublicFindings(content, filePath, lookup)); }
     return out.sort((a, b) => a.line - b.line || a.start - b.start);
 }
 
 /** `findCompilerCheckFindings` + 파일·제어기 실기 사실 검사(`fileChecks`). 편집기 진단·빠른 수정이 쓰는 전체 결과. */
 export function findAllCompilerCheckFindings(
-    content: string, filePath: string, lookup?: CompilerSymbolLookup, options?: FileCheckOptions,
+    content: string, filePath: string, lookup?: CompilerSymbolLookup, options?: CompilerCheckOptions,
 ): CompilerCheckFinding[] {
-    return [...findCompilerCheckFindings(content, filePath, lookup), ...findFileCheckFindings(content, filePath, options)]
+    return [...findCompilerCheckFindings(content, filePath, lookup, options), ...findFileCheckFindings(content, filePath, options)]
         .sort((a, b) => a.line - b.line || a.start - b.start);
 }

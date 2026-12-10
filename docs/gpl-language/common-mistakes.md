@@ -1181,3 +1181,9 @@ Catch는 선택입니다(문서상 [trycatchfinally.htm](https://www2.brooksauto
 | **스택 넘침 -755**(재귀 깊이 49), 바깥 Catch 있음 | **Finally 도 실행되고 바깥 Catch 가 -755 를 받음** | — |
 
 실제로 막아야 할 것은 **스레드 진입점 최상위에 Catch 가 없는 것**입니다. 확장은 이를 정보 진단 `thread-entry-without-catch` 로 알립니다(`gpl.diagnostics.threadEntryWithoutCatch`, 기본 켜짐).
+
+## 모듈 이름 없이 쓴 Public 이름이 둘 이상의 모듈에 있으면 `-772`
+
+문서상 Public 모듈 항목은 이름이 유일하면 `Mod.` 를 생략할 수 있습니다. 같은 이름이 같은 컴파일 단위의 **다른 두 모듈**에 Public 으로 있으면 생략한 사용은 Compile `-772 Ambiguous Public reference` 로 거부됩니다(실측 GPL 4.2K5, 2026-12-07 Bio: `HOME_NEG_LIMIT` 이 모듈 LRS 와 DAX 에 모두 있을 때). 자기 모듈의 정의는 이름만 써도 됩니다. `LRS.HOME_NEG_LIMIT` 처럼 한정하면 통과합니다.
+
+확장은 이를 경고 `ambiguous-public-reference` 로 알리고 후보 모듈별 `Mod.` 한정 빠른 수정을 제공합니다(`gpl.diagnostics.ambiguousPublicReference`, 기본 켜짐). 자기 모듈·지역·매개변수·감싸는 클래스 멤버와 같은 이름, 점 뒤 이름, 선언 머리·타입 자리는 확정할 수 없으므로 알리지 않습니다.

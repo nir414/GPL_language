@@ -26,7 +26,15 @@
  * | `thread-entry-without-catch` | `New Thread("Mod.Proc", …)` 의 같은 파일 진입점 본문에 Catch 없음 → 잡히지 않은 예외로 스레드 Error | information |
  * | `exit-property-rejected` | `Exit Property`(문서상 구문) → Get·Set 모두 Compile -719(2026-11-13 실측) | error |
  * | `statement-separator-colon` | `A() : b = 1` 처럼 `:` 로 문장 여럿 → Compile -722(2026-11-13 실측, 줄 머리 라벨 제외) | error |
- * (`missing-final-newline` 부터는 `fileChecks.ts`, `findAllCompilerCheckFindings` 가 합친다. `addressof-…` 부터 `mid-temporary-argument` 까지는 `delegateChecks.ts`, `string-field-empty-init` 은 `memoryChecks.ts`)
+ * | `split-multichar-separator` | `x.Split(<2글자 이상으로 알 수 있는 식>)` — 문서상 첫 글자만 구분자(변수 인자는 안 냄) | warning |
+ * | `stream-close-not-in-finally` | Try 본문에서 연 `StreamWriter`/`StreamReader` 의 `Close` 가 본문에만 있고 Catch·Finally 에 없음(코드 경로 추정) | information |
+ * | `cstr-on-string` | 이미 String 인 식(리터럴·String 변수·String 함수·`PDb(110)`)에 `CStr` → 숫자 앞부분만 남음(2026-11-09 실측, 빠른 수정 있음) | warning |
+ * | `nul-search-argument` | `InStr`/`IndexOf`/`Split`/`Replace` 의 찾는 글이 `Chr(0)` → NUL 을 못 찾음(2026-11-30 실측, 원인 추정) | warning |
+ * | `self-tcp-connect` | `New IPEndPoint("127.0.0.1"|"localhost"|Controller.PDb(420), …)` → 자기 접속 -1705 약 77 s(2026-11-26 실측) | warning |
+ * | `errorcode-out-of-range` | `x.ErrorCode = <상수 식>` 이 0 이상(문서상 -807)이거나 절대값 100000 이상(-707 스레드 정지, 2026-12-02 실측) | warning |
+ * | `device-name-too-long` | `/ROMDISK/`·`/flash/` 리터럴의 이름 한 칸이 63자 초과 → -517(2026-11-18 실측) | warning |
+ * | `split-length-in-condition` | 조건식 안 `.Split(...).Length` 가 기대대로 평가되지 않은 사례(2026-11-13, 원인 미확정) | information |
+ * (`split-multichar-separator` 부터는 `valueChecks.ts`. `missing-final-newline` 부터는 `fileChecks.ts`, `findAllCompilerCheckFindings` 가 합친다. `addressof-…` 부터 `mid-temporary-argument` 까지는 `delegateChecks.ts`, `string-field-empty-init` 은 `memoryChecks.ts`)
  *
  * 다른 파일의 심볼(라이브러리 프로젝트 포함)은 `CompilerSymbolLookup` 으로 받는다 — `SymbolCache` 가 구조적으로 맞는다.
  * 조회가 없으면(심볼 캐시 초기화 전·단위 테스트) 현재 파일만으로 판정하고, 확신할 수 없는 경우는 조용히 넘어간다.
@@ -39,6 +47,7 @@ import { buildMappedLines, findStringLiterals, splitCallArgs, stripComment, toPh
 import { findDelegateCheckFindings } from './delegateChecks';
 import { findMemoryCheckFindings } from './memoryChecks';
 import { FileCheckOptions, findFileCheckFindings } from './fileChecks';
+import { ValueCheckOptions, findValueCheckFindings } from './valueChecks';
 import { normalizePathKey } from '../../util/pathKey';
 
 export type CompilerCheckSeverity = 'error' | 'warning' | 'information';
@@ -63,7 +72,15 @@ export type CompilerCheckCode =
     | 'create-directory-device-root'
     | 'thread-entry-without-catch'
     | 'exit-property-rejected'
-    | 'statement-separator-colon';
+    | 'statement-separator-colon'
+    | 'split-multichar-separator'
+    | 'stream-close-not-in-finally'
+    | 'cstr-on-string'
+    | 'nul-search-argument'
+    | 'self-tcp-connect'
+    | 'errorcode-out-of-range'
+    | 'device-name-too-long'
+    | 'split-length-in-condition';
 
 export interface CompilerCheckFinding {
     /** 물리 줄·열(0 기준). end 는 같은 줄의 끝 열(배타). */
@@ -553,8 +570,9 @@ export function findCompilerCheckFindings(content: string, filePath: string, loo
 
 /** `findCompilerCheckFindings` + 파일·제어기 실기 사실 검사(`fileChecks`). 편집기 진단·빠른 수정이 쓰는 전체 결과. */
 export function findAllCompilerCheckFindings(
-    content: string, filePath: string, lookup?: CompilerSymbolLookup, options?: FileCheckOptions,
+    content: string, filePath: string, lookup?: CompilerSymbolLookup, options?: FileCheckOptions & ValueCheckOptions,
 ): CompilerCheckFinding[] {
-    return [...findCompilerCheckFindings(content, filePath, lookup), ...findFileCheckFindings(content, filePath, options)]
+    return [...findCompilerCheckFindings(content, filePath, lookup), ...findFileCheckFindings(content, filePath, options),
+        ...findValueCheckFindings(content, filePath, lookup, options)]
         .sort((a, b) => a.line - b.line || a.start - b.start);
 }

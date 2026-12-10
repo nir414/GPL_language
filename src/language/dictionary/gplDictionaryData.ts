@@ -1045,7 +1045,7 @@ export const GPL_DICTIONARY_ENTRIES: GPLBuiltinEntry[] = [
         name: 'String.Split',
         kind: 'method',
         signature: 'string.Split(separator_string)',
-        summary: '지정한 구분 문자를 기준으로 문자열을 나눠 부분 문자열 배열로 반환합니다.',
+        summary: '지정한 구분 문자를 기준으로 문자열을 나눠 부분 문자열 배열로 반환합니다. 구분 식의 첫 글자만 구분자로 쓰입니다(문서상) — `CRLF` 같은 두 글자로는 나뉘지 않습니다. 조각이 약 128개를 넘으면 -506(실측, Sample Prep).',
         category: 'String Class',
         insertSnippet: 'Split(${1:separator_string})',
         sourceUrl: 'https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/String/split.htm'

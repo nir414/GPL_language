@@ -63,6 +63,52 @@ function remoteRelative(raw: string): string | undefined {
     return parts.join('/');
 }
 
+/** 업로드가 중간에 실패했을 때 `/GPL` 에 반쯤 남은 상태 — 결과에 구조화해 싣는다. */
+export interface PartialUploadState {
+    /** 프로젝트 폴더 업로드는 끝났는가. */
+    projectUploaded: boolean;
+    /** 끝까지 올라간 라이브러리(`ProjectLibrary` 값, 올린 순서). */
+    uploadedLibraries: string[];
+    /** 업로드 도중 실패한 라이브러리(그 폴더는 일부만 올라갔을 수 있다). */
+    failedLibrary?: string;
+    /** 시작하지 못한 라이브러리. */
+    notAttemptedLibraries: string[];
+    /** 다음 Compile 이 -508(라이브러리·소스 없음) 등으로 끝날 수 있는가. */
+    compileMayFail: boolean;
+    note: string;
+}
+
+/**
+ * 프로젝트와 라이브러리를 함께 올리다 실패했을 때의 `/GPL` 상태(순수). 함께 올릴 라이브러리가 없으면 undefined(프로젝트 폴더 하나라 구조화할 것이 없다).
+ * 근거(2026-11-30 SamplePrep 수신함): 라이브러리 PaL 업로드 중 ECONNRESET 로 App 만 올라가고 PaL 은 없는 채 끝났다.
+ */
+export function describePartialUpload(input: {
+    projectUploaded: boolean;
+    planned: readonly string[];
+    done: readonly string[];
+    failed?: string;
+}): PartialUploadState | undefined {
+    if (input.planned.length === 0) { return undefined; }
+    const doneKeys = new Set(input.done.map(d => d.toLowerCase()));
+    const notAttempted = input.planned.filter(p => !doneKeys.has(p.toLowerCase()) && p.toLowerCase() !== input.failed?.toLowerCase());
+    const missing = [...(input.failed ? [input.failed] : []), ...notAttempted];
+    const compileMayFail = !input.projectUploaded || missing.length > 0;
+    const parts = [
+        `프로젝트 폴더 ${input.projectUploaded ? '업로드 완료' : '업로드 미완료'}`,
+        `라이브러리 완료 ${input.done.length > 0 ? input.done.join(', ') : '없음'}`,
+        ...(input.failed ? [`업로드 도중 실패 ${input.failed}(일부만 올라갔을 수 있음)`] : []),
+        ...(notAttempted.length > 0 ? [`시작하지 못함 ${notAttempted.join(', ')}`] : []),
+    ];
+    return {
+        projectUploaded: input.projectUploaded,
+        uploadedLibraries: [...input.done],
+        ...(input.failed ? { failedLibrary: input.failed } : {}),
+        notAttemptedLibraries: notAttempted,
+        compileMayFail,
+        note: `/GPL 에 일부만 올라간 상태입니다 — ${parts.join(' · ')}. 이 상태에서 Compile 하면 -508 등으로 실패할 수 있으니 다시 배포해 끝까지 올리세요.`,
+    };
+}
+
 export function planLibraryUploads(input: {
     /** 배포하는 프로젝트 폴더. */
     projectDir: string;

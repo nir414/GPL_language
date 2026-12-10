@@ -7,6 +7,7 @@
 import type { CommandResponseMeta } from '../connection/controllerConnection';
 import type { LibraryProvenance } from './libraryProvenance';
 import type { LibraryPreflightResult } from './libraryPreflight';
+import type { PartialUploadState } from './libraryUploadPlan';
 import type { PostStartRuntimeError, PostStartWatchOutcome } from '../threads/postStartWatch';
 import type { CompileError } from '../protocol/responseParser';
 import type { DeployLockRecord } from './deployLock';
@@ -206,6 +207,8 @@ export interface DeployResult {
     uploadStats?: { uploaded: number; skipped: number; totalBytes: number; deleted?: number };
     /** 함께 올린 라이브러리(`uploadLibraries`) — 올린 순서. 실패하면 거기까지(실패한 것 제외). */
     libraryUploads?: { raw: string; localDir: string; remoteDir: string; uploaded: number; skipped: number }[];
+    /** 프로젝트·라이브러리를 함께 올리다 실패(취소 포함)했을 때 `/GPL` 에 반쯤 남은 상태 — 함께 올릴 라이브러리가 있을 때만. */
+    partialUpload?: PartialUploadState;
     /** 라이브러리별 출처·업로드 집합 해시(libraryProvenance.ts) — 함께 올린 라이브러리만. svn 정보가 없으면 `vcs:null`. */
     libraries?: LibraryProvenance[];
     /** 한 줄 요약(`libs PaL v2@r5405(pinned) · Gantry v2@HEAD+3M`) — 배포 전 검사에서 읽은 출처 기준. */

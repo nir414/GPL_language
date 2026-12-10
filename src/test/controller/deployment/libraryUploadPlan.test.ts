@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as path from 'path';
 import { test } from '../../harness';
-import { planLibraryUploads } from '../../../controller/deployment/libraryUploadPlan';
+import { describePartialUpload, planLibraryUploads } from '../../../controller/deployment/libraryUploadPlan';
 
 const P = path.resolve('/ws/projects');
 const at = (...seg: string[]): string => path.join(P, ...seg);
@@ -96,4 +96,19 @@ test('libraryUploadPlan: 컴파일 루트가 프로젝트 위가 아니면(엉�
     });
     assert.strictEqual(plan.embeddedIn, undefined);
     assert.deepStrictEqual(plan.uploads.map(u => u.remoteDir), ['/GPL/Libraries']);
+});
+
+test('libraryUploadPlan: describePartialUpload — App 만 올라가고 PaL 업로드 도중 실패하면 완료·실패·미시작을 나눠 싣는다', () => {
+    const p = describePartialUpload({ projectUploaded: true, planned: ['PaL', 'Gantry', 'Dev'], done: [], failed: 'PaL' })!;
+    assert.strictEqual(p.projectUploaded, true);
+    assert.deepStrictEqual(p.uploadedLibraries, []);
+    assert.strictEqual(p.failedLibrary, 'PaL');
+    assert.deepStrictEqual(p.notAttemptedLibraries, ['Gantry', 'Dev']);
+    assert.strictEqual(p.compileMayFail, true);
+    assert.match(p.note, /프로젝트 폴더 업로드 완료/);
+    assert.match(p.note, /-508/);
+    const mainFailed = describePartialUpload({ projectUploaded: false, planned: ['PaL'], done: [] })!;
+    assert.deepStrictEqual(mainFailed.notAttemptedLibraries, ['PaL']);
+    assert.strictEqual(mainFailed.compileMayFail, true);
+    assert.strictEqual(describePartialUpload({ projectUploaded: true, planned: [], done: [] }), undefined, '라이브러리가 없으면 구조화할 것이 없다');
 });

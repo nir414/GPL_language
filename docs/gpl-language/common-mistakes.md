@@ -32,6 +32,10 @@
 - [ ] **문자열 리터럴 하나가 100바이트를 넘지 않는지?** (118바이트에서 `-506` 관측, 아래 0-12)
 - [ ] **수 KB 이상 문자열에 `Split`을 쓰지 않았는지?** (런타임 `-506`, 아래 0-14)
 - [ ] **수학 함수에 `Math.` 접두를 붙였는지?** (`Abs(x)`는 `-729`, `Math.Abs(x)`가 맞음 — 아래 0-15)
+- [ ] **`Split` 구분자가 한 글자인지?** (문서상 첫 글자만 구분자 — `Split(CRLF)` 는 CR 에서만 갈림, 아래 0-16)
+- [ ] **이미 String 인 값에 `CStr` 를 씌우지 않았는지?** (`"0014FF-…"` → `"14"`, [datatypes](datatypes.md))
+- [ ] **`Exception.ErrorCode` 에 `-786` 대신 큰 고유 번호를 넣지 않았는지?** (`-2494252` → `-707` 로 스레드 정지, 아래 0-18)
+- [ ] **다른 모듈의 Public 이름을 한정 없이 쓰는데 같은 이름이 두 모듈에 있지 않은지?** (`-772`, 아래 0-19)
 - [ ] VS Code에서 `*.gpl`이 `일반 텍스트`로 열리고 있진 않은지? (기본은 `vb`로 연결해 하이라이팅 유지, 폴딩은 확장에서 보정)
 - [ ] **편집기 진단(Problems)이 실제 컴파일러와 불일치할 수 있음을 인지했는지?** (GPL 특성상 파서/진단 오탐 가능 → 실제 컴파일 로그를 우선 기준으로 판단)
 
@@ -652,6 +656,42 @@ Public Function ReadFeedback() As FeedbackResult      ' ❌ -741 — 반환형�
 - 문서상 절댓값은 [Math.Abs](https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/Math/abs.htm)이다. `Abs`·`Sqrt` 등 수학 함수는 [Math 클래스](https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/Math/mathintro.htm)의
   메서드이고, 접두 없는 전역 함수는 `CInt`·`CStr`·`Fix`·`Int`·`Hex`·`Rnd` 같은 변환/정수 함수뿐이다
   ([Function Dictionary](https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/Function_Dictionary/functionintro.htm)). `Math.Abs`는 이번에 실기로 시험하지 않았다.
+
+## 0-16. `Split` 구분자는 첫 글자만 쓴다 · 조건식 안 `.Split(...).Length`
+
+- 문서상 [String.Split](https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/String/split.htm): "The first character of this expression defines the separator character".
+  `s.Split(CRLF)` 는 CR 에서만 갈라지고 LF 가 다음 조각 맨 앞에 남는다(문서상 — 실기 원소 수는 미확인, 2026-11-16 Sample Prep 코드 리뷰).
+  여러 글자 구분자는 `InStr` + `Mid` 로 직접 자른다. 확장은 길이 2 이상 리터럴·상수 인자를 경고한다.
+- `While canon.Split(",").Length < 6` 이 한 번도 돌지 않았다(원소 3개였는데도). `parts = canon.Split(",")` 로 받은 뒤 `parts.Length` 를 쓰면 기대대로 동작했다
+  (2026-11-13 Sample Prep 실측, **원인 미확정** — 조건식 밖에서도 같은지는 미확인). 조건식에서는 배열 변수에 받은 뒤 `.Length` 를 쓴다. 확장은 이 꼴을 정보 진단으로 알린다.
+
+## 0-17. `Dim a, b As T` 는 모든 이름에 T 를 준다
+
+- `Dim a, b As Integer` 에서 `a` 도 Integer 다: `a = 7 : a = a / 2` 가 `4`(반올림)였다(2026-12-09 Bio 실측, 4.2K5 시뮬 제어기). VB.NET 과 같다.
+  묶어 선언한 `String` 은 Nothing 이지만 `s2 & ""` 는 오류 없이 빈 글로 붙었다. initializer(`= 1`)를 붙일 때만 한 이름씩 선언한다(위 0절).
+
+## 0-18. `Exception.ErrorCode` 에 큰 값을 넣으면 `-707` 로 스레드가 선다
+
+- `ex.ErrorCode = -2494252 : Throw ex` 를 다시 던지는 경로에서 스레드가 `-707 *Value out-of-range*` 로 Error 정지했고, 바깥 `Try … Catch` 들이 받지 못했다
+  (2026-12-02 Sample Prep 실측, G1400A 실기). 대입·첫 Throw·재던지기 중 어디서 범위를 보는지, 정확한 상한은 미확인이다.
+- 문서상 응용 프로그램용 코드는 `-786` *Project generated error* · `-1038` *Project generated robot error* 두 개이고, ErrorCode 가 음수가 아니면 `-807`
+  ([Throw](https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/Exception_Handling/throw.htm), 위 0-0절). 보드·장치 고유 번호는 `ErrorCode` 에 섞지 말고
+  `-786` + `Qualifier`(또는 메시지)로 싣는다. 확장은 상수로 계산되는 대입 값이 0 이상이거나 절대값이 100,000 이상이면 경고한다.
+
+## 0-19. 모듈 이름 없이 쓴 Public 이름이 두 모듈에 있으면 `-772` *Ambiguous Public reference*
+
+- 모듈 LRL 의 클래스에서 `HomeMode = HOME_NEG_LIMIT` 라고 쓰자, 같은 이름 Public 상수가 다른 두 모듈(LRS, DAX — DAX 쪽은 LRS 값을 받는 별칭)에 있어
+  컴파일 `-772` 였다. `LRS.HOME_NEG_LIMIT` 로 한정하자 통과했다(2026-12-07 Bio 실측, 테스트 제어기). 자기 모듈에 정의된 이름은 한정 없이 써도 된다.
+- 다른 모듈 값을 받는 별칭 Const 를 만들면 그 이름은 한정해서 쓴다. 확장은 같은 컴파일 단위의 두 모듈 이상에서 해석되는 한정 없는 이름을 경고한다.
+
+## 0-20. 문자열 비교·검색의 실측 함정 — NUL, 길이가 같은 긴 글의 `=`
+
+- **NUL(`Chr(0)`)**: 수신한 글에 NUL 이 섞이자 `InStr`·`IndexOf` 로 종단자를 찾지 못해 그 연결이 응답을 멈췄다. `InStr(1, s, Chr(0))` 로 NUL 을 찾으려 해도 소용없었고,
+  `Asc(Mid(chunk, i, 1))` 로 한 글자씩 훑어 NUL 을 버리자 해결됐다(2026-11-30 LPC 실측, G1400A). 원인은 **추정**: 검색 함수가 C 문자열처럼 첫 NUL 에서 멈추고,
+  `Chr(0)` 을 찾는 글로 주면 길이 0 처럼 다뤄진다(문서상 InStr 은 찾는 글이 길이 0 이면 start 를 돌려준다). telnet 클라이언트는 엔터를 CR NUL 로 보낼 수 있다. 확장은 검색 함수의 `Chr(0)` 인자를 경고한다.
+- **길이가 같은 긴 글의 `=`**: 367자 두 글이 원소 하나(숫자 한 글자)만 다른데 `=` 가 True 로 나와 쓰기 생략(copy-on-write) 판단이 틀렸고,
+  글자 코드 비교(`Len` 같고 `Asc(Mid(a, i, 1)) <> Asc(Mid(b, i, 1))`)로 바꾸자 26회 모두 맞았다(2026-12-03 LPC 실측, G1400A). **최소 재현은 아직 없다** —
+  300자 넘는 두 글이 가운데 한 글자만 다를 때 `a = b` 를 찍는 프로브로 확인해야 한다. 그 전까지 긴 글의 같음 판단으로 쓰기를 건너뛰는 코드는 글자 코드 비교를 쓴다.
 
 ---
 

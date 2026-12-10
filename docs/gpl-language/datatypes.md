@@ -25,6 +25,16 @@
 - 모든 정수형은 부동소수점 연산 시 자동 변환
 - 명시적 변환 함수: CBool, CByte, CDbl, CInt, CShort, CSng, CStr, Hex
 - `CStr`은 큰 값을 소문자 지수 표기로 쓴다: `CStr(1E+32)` = `"1e+32"`(2026-11-03 실기, [strings §8](strings.md))
+- **이미 String 인 식에 `CStr` 를 쓰지 않는다.** 글을 숫자로 읽은 뒤 다시 글로 바꾸는 것처럼 동작해, `"0014FF-02300289"` 가 `"14"` 가 됐다
+  (2026-11-09 Sample Prep 실측). String 변수·String 반환 함수·`Controller.PDb(...)` 는 그대로 쓴다.
+
+## 사용자 Const 초기화 식
+
+- `Public Const X As Integer = OTHER.X` 처럼 다른 모듈 Const 를 그대로 가리키는 별칭은 앞 파일·뒤 파일 어느 쪽이어도 된다(2026-11-05 Sample Prep 실측).
+- 그 위에 **산술 식도 된다**: `BASE + 17`, `BASE + CXB.LIM`(뒤 파일), 단항 `-CXB.LIM`, `CXB.F * 2.0`(Double),
+  모듈 사이를 오가는 사슬(`CXA.LATER_REF` → `CXB.DERIVED` → `CXA.CHAIN`)까지 컴파일되고 값도 맞았다(2026-12-07 Bio 실측, 4.2K5 시뮬 제어기, 프로젝트 `ConstExpr`).
+  그러니 파생 값을 리터럴(`1017`)로 다시 적지 말고 식으로 둔다.
+- 확인하지 않은 것: 나눗셈·`Mod`·비트 연산(`Or`·`And`)·String `&`·순환 참조(A = B + 1, B = A + 1)의 결과와 오류 문구.
 
 ## 상수
 - GPL_CR: ASCII CR(13)
@@ -62,8 +72,9 @@
 - 채운 배열에 `ReDim`(Preserve 없음)을 하면 전부 0, `ReDim Preserve` 로 늘어난 칸도 0 입니다.
 - 그래서 생성자의 `= 0` · `= False` · `= Nothing` 초기화 줄은 필요 없습니다. 확장에는 숫자·Boolean·객체의 "초기화되지 않은 변수" 경고가 없습니다.
 - `String` 만 Nothing 이라, 빈 문자열이 필요하면 `""` 로 채워야 `Len`·ByVal 전달에서 `-782` 를 피합니다. 단 객체를 많이 만드는 클래스는 칸마다 메모리가 더 듭니다([memory-costs](memory-costs.md) §3).
-- `CStr(Controller.PDb(110))` 이 시리얼 문자열(`"0014FF-02300289"`)이 아니라 `"14"` 를 돌려줬습니다(2026-11-06 Sample Prep 실측, **미확정** — 문서상 110 은 Controller serial number 문자열 DataID).
-  프로그램에서 `PDb(110)` 로 제어기를 판별하는 코드는 값을 확인하고 쓰세요.
+- `CStr(Controller.PDb(110))` 이 시리얼 문자열(`"0014FF-02300289"`)이 아니라 `"14"` 를 돌려줬습니다. 원인은 PDb 가 아니라 `CStr` 입니다:
+  같은 실행에서 `s = Controller.PDb(110)` 은 `"0014FF-02300289"`, `t = CStr(Controller.PDb(110))` 은 `"14"` 였습니다(2026-11-09 Sample Prep 실측, 시뮬 제어기).
+  이미 String 인 값에 `CStr` 를 씌우면 숫자처럼 보이는 앞부분만 숫자로 바뀝니다(아래 「자동/명시적 타입 변환」). 확장은 경고 진단으로 알립니다.
 
 ## Static 로컬 변수 — 선언 시 초기화 금지
 

@@ -1,7 +1,7 @@
 # AI 인계 자료 — GPL Language Support 확장 작업 핸드오프
 
-- **최종 갱신: 2026-11-13** · 현재 package 버전 **0.27.21** (코드 리뷰 반영 6건, 완성 목록 캐시로 요청 850 → 42/0.001 ms, 1767/1767 · MCP 216/216. 상세는 §1-HJ.)
-- **직전 세션: §1-HJ** — "다른 AI 에게 코드 리뷰를 시켜 개선하고, 성능 개선 방법(Go 전환 포함)을 알려 달라" → 하위 에이전트 3개의 리뷰를 소스·재현으로 대조해 6건 수정(도달성 판정의 타입 이름 누락이 가장 큼), 성능은 실측: 완성 요청이 요청마다 전부 다시 계산해 850 ms 였던 것을 캐시로 해소. Go 재작성은 권하지 않고 esbuild 번들·Requires 대조 지연 등을 §3 에 측정값과 함께 남김.
+- **최종 갱신: 2026-12-10** · 현재 package 버전 **0.27.22** (수신함 26건 처리 — 진단 9종·`connect_controller`·Save to Flash 라이브러리·참조/의존성 오탐 수정, 1806/1806 · MCP 224/224. 상세는 §1-HK.)
+- **직전 세션: §1-HK** — "기능 개선 요청 읽어서 작업 후 커밋·푸시·릴리스·확장 배포까지" → 수신함 최상위 26건(11-13 ~ 12-09, Sample Prep·Bio·LPC·Lib)을 4갈래(MCP 연결·배포/라이브러리·진단·심볼 해석) Sonnet 에이전트 병렬 + 조정자 문서 반영으로 처리, 0.27.22 를 main 병합·태그로 Marketplace 게시. Marketplace 가 0.18.1 에 머물러 옛 판으로 되돌아가던 문제(11-18 보고)는 이 게시로 해소된다.
 - 대상 저장소: `C:\Users\Doyun\Documents\GitHub\GPL_language` (VS Code 확장 `nir414.gpl-language-support`)
 - 테스트 대상 프로젝트: `C:\SVN\pa\trunk\develop\07. Others\37. 핵산 Oligo 합성과제\시뮬레이션\projects\MergeCode` (65 파일)
 - 제어기: G2400C, GPL 4.2K5, `192.168.0.1` (명령 1402 / 런타임 콘솔 1403)
@@ -82,8 +82,9 @@
 > **실사용·실기·UI 확인 항목은 `docs/ai-handoff-verification.md`로 옮겼다(2026-11-04).** 이 절에는 코드 작업과 결정 대기만
 > 둔다. 새 VSIX의 확인 항목은 그 파일에 추가한다(규칙: `docs/development/record-keeping.md`).
 
+- [ ] **(2026-12-10, §1-HK) 수신함 보류 — 다음 작업 후보.** 원문은 수신함 `done/` 의 같은 이름 파일. ① 공유 필드 check-then-use 린트(12-04 shared-field-check-then-use — 단일 스레드 코드에서 오탐이 많아 보류, 문서 thread-safety 로 안내) ② 모듈 String 필드를 초기화 없이 ByVal 로 넘김(11-18 romdisk §2, §1-HC ⑨ 와 같은 항목) ③ 스트림 Close 빠른 수정(선언을 Try 밖으로 올리고 Finally 추가 — 지금 fix API 는 범위 하나만 치환) ④ `cstr-on-string` 의 문자열 DataID 목록(`PDB_STRING_IDS` = 110·420 뿐) 확장 ⑤ `connect_controller` host 생략 때 launch.json > 설정 순으로 붙는다 — 창의 마지막 대상(`windowIp`) 우선으로 바꿀지 ⑥ 미연결 창 배포를 연결된 창으로 자동 라우팅(지금은 `CONSOLE_HELD_BY_OTHER_WINDOW` + `extensionInstanceId` 명시 — 창마다 워크스페이스 설정이 달라 자동 전환은 보류) ⑦ 빌드 배포 저메모리 차단(지금은 경고 + 자동 회수 — 2026-10-26 경고 전용 결정 유지) ⑧ `.gpr` 누락 판정에서 `.svn`·`_sandbox`·`Lib_v<N>` 폴더 제외 규칙(이번엔 범위 안 정의 우선만) ⑨ -772 판정에 클래스 상속 멤버(GPL 상속 문법 미확인) ⑩ GPL `Exception` 에서 발생 위치(모듈·줄)를 얻는 방법 — 문서에서 못 찾음, 실기 확인.
 - [ ] **(2026-11-13, §1-HJ) 리뷰·성능 후속.** 성능(측정값은 §1-HJ): ① 확장 본체 esbuild 번들(로드 250 → 90 ms, 파일 392 → 약 70 — `--main-fields=module,main`, `__dirname` 의존 없음. 패키징·F5 경로가 바뀌어 실제 VS Code 활성화 확인 필요 — 사용자와 함께) ② 진단의 Requires 헤더 대조를 저장 시·긴 지연으로(큰 파일 110~180 ms/멈춤) ③ 의존성 자동 검사의 캐시 키를 "이름 → 파일 대응이 바뀔 때"로(지금은 타이핑마다 무효) ④ `.gpr` 변경 때 인덱스를 비우지 않고 차이만 반영 ⑤ 참조 검색 역인덱스 ⑥ Agent Bridge 폴링 완화. 리뷰에서 남긴 것: ⑦ `Case 1: y = 2`·`Label: x = 1` 의 `:` 를 4.2K5 에서 실측해 `statement-separator-colon` 범위 확정(지금 Case 꼴은 error 로 뜬다) ⑧ `ProjectLibrary="..\X"`·절대 경로 표기의 제어기 동작 실측(지금은 중첩으로 거부) ⑨ `callSiteLine` 의 줄 이음·여러 줄 조건 ⑩ 연결 직후 정체 조회(pd 4건)를 연결 세대 확인·한 번 경고로 ⑪ `last-connected` IP 가 User 설정 `gpl.controller.ip` 보다 앞서는 우선순위(§1-HG 설계 — 설정을 고쳐도 다음 연결까지 옛 IP, 사용자 판단) ⑫ FTP LIST `Feb 29`(윤년 아님) ⑬ 라이브러리 업로드 뒤 동기 해시(큰 라이브러리에서 호스트 정지) ⑭ externals 속성을 3단계 위까지만 찾음.
-- [ ] **(2026-11-13, §1-HI) 중첩 라이브러리 — 사용자 결정·후속.** ① Sample Prep `Lib/v1` 을 "맨 위 `.gpr` 하나 + 하위 폴더 소스"로 바꿀지(리프·그룹 `.gpr` 을 지우고 루트 `.gpr` 하나만 남긴 뒤 「Sync Project Sources」가 하위 폴더 소스를 채운다 — §1-HI 덧붙임. 앱의 `ProjectLibrary` 줄 정리는 사용자 저장소 작업) ② 그 편집을 좌우 미리보기 + 승인으로 해 주는 확장 명령(「중단점용 소스 승격」의 라이브러리 단위 판) ③ 디스크의 리프 구조는 두고 **배포 사본에서만 평탄화**(`ProjectLibrary="Lib\Core\Log"` → `/GPL/Lib_Core_Log`, `.gpr` 참조 고쳐 쓰기, BP·오류 위치 역대응) — 전처리 스테이지·`libraryUploadPlan`·`breakpointTarget` 에 걸친 큰 작업이라 결정 뒤 착수 ④ `.gpr` 하나 형태에서 하위 폴더의 쓰이지 않는 리프 `Project.gpr` 까지 올라간다(V1Lib 56파일 중 52개) — 라이브러리 루트 `.gpr` 이 소스를 직접 등재하면 하위 `.gpr` 을 업로드에서 뺄지 ⑤ 연결된 창이 없을 때 1402 경로가 세션 대상 창이 아니라 리더 창으로 간다(`pickConsoleRouteInstance` 에 세션 대상 우선) ⑥ 그룹 Compile 뒤 Unload 먹통의 이름 무관 여부 A/B(재부팅 위험 — 사용자 동의 뒤).
+- [ ] **(2026-11-13, §1-HI) 중첩 라이브러리 — 사용자 결정·후속.** ① Sample Prep `Lib/v1` 을 "맨 위 `.gpr` 하나 + 하위 폴더 소스"로 바꿀지(리프·그룹 `.gpr` 을 지우고 루트 `.gpr` 하나만 남긴 뒤 「Sync Project Sources」가 하위 폴더 소스를 채운다 — §1-HI 덧붙임. 앱의 `ProjectLibrary` 줄 정리는 사용자 저장소 작업) ② 그 편집을 좌우 미리보기 + 승인으로 해 주는 확장 명령(「중단점용 소스 승격」의 라이브러리 단위 판) ③ 디스크의 리프 구조는 두고 **배포 사본에서만 평탄화**(`ProjectLibrary="Lib\Core\Log"` → `/GPL/Lib_Core_Log`, `.gpr` 참조 고쳐 쓰기, BP·오류 위치 역대응) — 전처리 스테이지·`libraryUploadPlan`·`breakpointTarget` 에 걸친 큰 작업이라 결정 뒤 착수 ④ `.gpr` 하나 형태에서 하위 폴더의 쓰이지 않는 리프 `Project.gpr` 까지 올라간다(V1Lib 56파일 중 52개) — 라이브러리 루트 `.gpr` 이 소스를 직접 등재하면 하위 `.gpr` 을 업로드에서 뺄지 ⑤ ~~연결된 창이 없을 때 1402 경로가 리더 창으로~~ — §1-HK 에서 세션 대상 폴더를 품은 창 우선(`via:'workspace-match'`) ⑥ 그룹 Compile 뒤 Unload 먹통의 이름 무관 여부 A/B(재부팅 위험 — 사용자 동의 뒤).
 - [ ] **(2026-11-13, §1-HH) 실기 시험 후속.** ① Running 쓰레드의 `Show Thread` 줄도 "다음 문장" 줄로 나온다(`Thread.Sleep` 12 → 13 `End While`) — 트리·대시보드 위치 표시에 `callSiteLine` 식 보정을 넣을지(정지 쓰레드는 정확) ② `callSiteLine` 을 라이브러리 소스(`<lib>/<file>`)·원격 소스 세션에서도 확인 ③ `Exit Property`·`:` 구분을 docs/gpl-language/common-mistakes 에 실측표로 ④ 문서와 다른 실측(Exit Property, 이름 없는 Show Variable)을 다른 펌웨어에서 재확인할 기회가 있으면 기록.
 - [ ] **(2026-11-13, §1-HG) 수신함 보류 — 다음 작업 후보.** 원문은 수신함 `done/` 의 같은 이름 파일.
   ① 라이브러리 버전 v2 #8 배포 묶음 내보내기(`GPL: Export Deployed Bundle` — §1-HG 의 `libraries` 출처·해시 위에) ② #4 라이브러리 두 판의 Public 선언 차이 목록 ③ #5 고정 external 안 파일 편집 경고 ④ #6 `.gpr` 지시문으로 형제 밖 라이브러리 경로
@@ -419,7 +420,7 @@ src/providers/navigation/referenceProvider.ts       # scanDocumentText 라인별
 
 ## 1. 세션 이력 — 최근 세션 + 전체 인덱스
 
-본문에는 **최근 10개 세션**(§1-HA ~ §1-HJ)만 둔다.
+본문에는 **최근 10개 세션**(§1-HB ~ §1-HK)만 둔다.
 그 이전은 월별 아카이브에 원문 그대로 있고, 그 세션들의 인덱스는 [archive/handoff/index.md](archive/handoff/index.md)에 있다.
 아래 §1-0 에는 본문에 있는 세션의 행만 둔다.
 
@@ -430,16 +431,15 @@ src/providers/navigation/referenceProvider.ts       # scanDocumentText 라인별
 | [2026-08](archive/handoff/2026-08.md) | §1-AM ~ §1-CM (2026-08-05 ~ 2026-08-31) | 53 |
 | [2026-09](archive/handoff/2026-09.md) | §1-CN ~ §1-EE (2026-09-02 ~ 09-30) | 44 |
 | [2026-10](archive/handoff/2026-10.md) | §1-EF ~ §1-GO (2026-10-02 ~ 10-28, §1-FR 2건) | 63 |
-| [2026-11](archive/handoff/2026-11.md) | §1-GP ~ §1-GZ (2026-11-03 ~ 11-04) | 11 |
-| (본문 아래) | §1-HA ~ §1-HJ (2026-11-04 ~ 11-13) | 10 |
+| [2026-11](archive/handoff/2026-11.md) | §1-GP ~ §1-HA (2026-11-03 ~ 11-04) | 12 |
+| (본문 아래) | §1-HB ~ §1-HK (2026-11-04 ~ 12-10) | 10 |
 
 ### 1-0. 전체 세션 인덱스
 
-본문 세션만 둔다. 아카이브된 §1-A ~ §1-GZ 는 [archive/handoff/index.md](archive/handoff/index.md).
+본문 세션만 둔다. 아카이브된 §1-A ~ §1-HA 는 [archive/handoff/index.md](archive/handoff/index.md).
 
 | § | 날짜 | 주제 | 위치 |
 | --- | --- | --- | --- |
-| §1-HA | 11-04 | **대시보드 축 위치 리밋 막대·추이 그래프 통합·전원/축/좌표 DataID 전환·I/O 클릭 토글** — 4.2K5 실측: `Execute Robot.WhereAngles`/`Where` 는 값 없음, `Execute Controller.PowerEnabled` -712, Execute 명령 상한 136자 → `pd 3504/3506/230/116/2002/16077/16078`(순수 `robotAxes.ts`), 로봇 전체 막대(양끝 소프트 리밋·5% 근접·이동), 「추이」 한 카드 5차트(같은 차트 함수·눈금·호버), 칩 클릭 토글·더블클릭 해제. 1646/1646. 0.27.11 | 본문 ↓ |
 | §1-HB | 11-04 | **대시보드 I/O 칩 8열 격자 · Soft DIO 64 상한 실측** — 칩 flex-wrap → 8열 격자(64 = 8×8, bank 96 = 12×8, 좁으면 4열), 그룹은 multi-column 단에 쌓기. 4.2K5 실측 `Signal.DIO(20065)` = -1517(PDB 505 의 "~21000" 과 다름, com_dio 표 20001~20064 가 맞음). 1646/1646. 0.27.12 | 본문 ↓ |
 | §1-HC | 11-05 | **수신함 Sample Prep 보고 11건 — 멀티 에이전트 처리** — 라이브러리(`ProjectLibrary`) 소스 거터 BP 를 `Set Break <lib> "<file>"` 로(`breakpointSendTarget` 단일화, 못 보내면 verified:false), MCP `<lib>/<file>` 재작성·`atRequestedLine` 정규화, Delegate·AddressOf 진단 5종(-205/-712/-741/-729), `source-missing` 낡은 진단(세대 키 캐시·외부 변경 워처), 런타임 콘솔 정체 감지(`parserStalled`), MCP `unload_project` 생략 = 세션 대상(-all 은 `all:true`)·/GPL 비우기 Idle 통과·디버그 세션 가드(`confirmDebugSession`)·작업 기록 `libraryUploads`·비운 뒤 rebootHint 억제·FTP 타임아웃 재시도 금지·검색 `maxResults`. 1688/1688 · MCP 188/188. 0.27.13 | 본문 ↓ |
 | §1-HD | 11-06 | **배포 전처리(메모리 절약)** — 수신함 Sample Prep 2건: `gpl.deploy.preprocess`(기본 꺼짐, `projects.<ProjectName>`·MCP `preprocess` 덮어쓰기). 워크스페이스 밖 `<tmp>/gpl-controller/preprocess/<ip>/…` 사본을 올림 — 주석·`#` 줄·공백 제거(줄 수·줄바꿈·바이트 유지, `sourceMinify`), 실행 프로젝트에서 이름으로 닿지 않는 라이브러리 파일 제외 + 사본 .gpr 고쳐 쓰기(`sourceReachability`: 모듈 이름 생략 규칙·문자열 진입점·점 뒤 멤버 제외·자기 이름 가림), 예전 업로드분 삭제, `-729` 안내, 결과 `preprocess`. 실데이터 dry-run 2.12 → 1.30 MB · PaL 5파일 제외(요청 스크립트의 7개 중 2개는 실제 사용). `Mid(<임시 문자열>, …)` 누수 진단(`mid-temporary-argument`)·문서 「메모리 아끼기」. 1706/1706 · MCP 188/188. 0.27.14 | 본문 ↓ |
@@ -449,56 +449,12 @@ src/providers/navigation/referenceProvider.ts       # scanDocumentText 라인별
 | §1-HH | 11-13 | **시뮬 제어기 실기 시험 — 디버깅·배포 점검과 수정** — 4.2K5 실측: `Exit Property` -719(`exit-property-rejected`)·`:` 문장 구분 -722(`statement-separator-colon`)·이름 없는 `Show Variable` -505(listLocals 를 로컬 소스 + -eval 로)·`Show Stack` 호출자 프레임은 다음 문장 줄(`callSiteLine` 로 호출 줄 복원)·run_to_line 빈 줄 → 다음 실행 줄(`adjustedTo`), 런타임 콘솔 NUL 로 인한 `PARSER_STALLED` 오판 해소, 배포 ErrorLog 이번 배포분만(`errorLogSinceDeploy`), FTP LIST 시각 2001년 수정, 콘솔 읽기 `remaining`·`matchAheadSeq`, 스택 열 순서·controllerIdentity·pd 230 실기 확인. 1759/1759 · MCP 213/213. 0.27.18 | 본문 ↓ |
 | §1-HI | 11-13 | **중첩(Group–Leaf) 라이브러리 중단점 — 제어기 규칙 실측과 해법** — `Set Break` 프로젝트 인자 = `ProjectLibrary` 값 = `/GPL` 바로 아래 폴더 이름(ProjectName 아님), 파일 = `ProjectSource` 표기(역슬래시), 중첩 값(`Lib\Core\Log`)은 24종 표기 모두 -508/-205 로 지정 불가. 해법: 라이브러리 맨 위 `.gpr` 하나에 하위 폴더 소스 직접 등재(실제 Lib/v1 83파일로 Compile·BP 히트, 전처리로 4파일만 업로드). 폴더명 `Lib` 는 무관. `breakpointTarget` 이름 규칙 정정·중첩 안내, MCP 재작성 역슬래시·중첩 거부, project-file-gpr.md §4.1. 1760/1760 · MCP 214/214. 0.27.19 | 본문 ↓ |
 | §1-HJ | 11-13 | **다른 AI 코드 리뷰 반영 + 성능 측정·개선** — 하위 에이전트 3개(수정 금지)로 `91447fb..HEAD` 와 뜨거운 경로를 리뷰, 25건을 소스·재현으로 대조. 수정: 도달성 판정이 `Dim motor As Motor` 에서 타입 이름을 지워 Class 파일이 업로드에서 빠지던 것(`typeWords`), 클래스 `Sub Main` 을 시작 프로시저로 보던 것, ErrorLog 시각 키 2^53 초과, 라이브러리 기록 저장소의 창 간 덮어쓰기, `svn status` 실패를 변경 0건으로 읽던 것, MCP listLocals 줄 이음. 성능: 완성 요청 약 850 ms → 42 ms(첫)·0.001 ms(이후) — 목록 캐시 + 문서 지연 렌더링(V2 심볼 58,967 실측). Go 재작성은 권하지 않음(근거·측정 본문), 다음 후보는 esbuild 번들(로드 250 → 90 ms). 1767/1767 · MCP 216/216. 0.27.21 | 본문 ↓ |
+| §1-HK | 12-10 | **수신함 26건(Sample Prep·Bio·LPC·Lib) — 4갈래 병렬 처리 + 0.27.22 Marketplace 게시** — 진단 9종(`split-multichar-separator`·`cstr-on-string`·`nul-search-argument`·`self-tcp-connect`·`errorcode-out-of-range`·`device-name-too-long`·`stream-close-not-in-finally`·`split-length-in-condition`·`ambiguous-public-reference`(-772, 후보별 한정 빠른 수정)), 참조 폴백 정의 파일 우선·병렬·`cancelled=true`, `.gpr` 누락 오탐(범위 안 Module 우선), MCP `connect_controller`·`CONSOLE_HELD_BY_OTHER_WINDOW`·`clear_remote_folder` 창 연결 무관·옵션 미지원 경고·세션 대상 창 우선 경로, Save to Flash 라이브러리 함께 저장, svn `--xml`(한글 경로), `partialUpload`·`CHECK_OPERATION`, 닿지 않는 라이브러리 파일 안내, 문서 실측 13건. 1806/1806 · MCP 224/224. 0.27.22 | 본문 ↓ |
 ---
 
-**최근 세션 본문 — §1-HA ~ §1-HJ (2026-11-04~11-13).** 이 아래부터는 세션 원문이다.
+**최근 세션 본문 — §1-HB ~ §1-HK (2026-11-04~12-10).** 이 아래부터는 세션 원문이다.
 
 > §1-FR은 독립된 로컬·원격 작업에서 중복 사용됐다. 기존 참조와 원문을 보존하며, PR #36 병합 검증과 제어기 프로젝트 디버깅을 제목·개별 링크로 구분한다.
-
-## 1-HA. 2026-11-04 세션 — 대시보드 축 위치 리밋 막대 · 추이 그래프 통합 · 전원/축/좌표 DataID 전환 · I/O 클릭 토글 (0.27.11)
-
-### 증상(요청)
-
-"축 상태를 바 형태로 어디 위치로 움직인 상태인지 한눈에 전부" + "그래프 모양이 별로고 보기 어렵다, 몇 개 안 되니 통합" +
-(작업 중) "I/O 는 더블클릭해야 전환된다 — 클릭으로 전환, 더블클릭으로 해제".
-
-### 원인(관측 — 실기 192.168.0.1, G2400C 4.2K5, 단일 축 로봇 5대 구성)
-
-- 기존 축 게이지는 축 한계를 몰라 "세션 중 본 |max|" 로 스케일했다. 게다가 데이터 자체가 없었다:
-  `Execute Robot.WhereAngles`·`Execute Robot.Where` 는 STATUS 0 에 DATA 없음, `Execute Controller.PowerEnabled` 는 **-712**.
-  Execute 는 식의 값을 돌려주지 않는다(문서상 "assignment statement or a function reference" — execute_cmd.htm).
-  `Execute Console.WriteLine(CStr(...))` 는 값을 1402 DATA 로 돌려주지만(1403 에는 안 나옴) 명령 길이 상한이 **136자**(137자부터 `-506 *Input too long*`)라
-  한 줄에 축 2~3개뿐이고, Execute 는 `_Cmd_<project>` 쓰레드를 만든다(§3 의 Unload 지연 보고).
-- 읽기 전용 DataID 로 전부 된다(실측 STATUS 0): `pd 3504, r`(Actual joint angles, RO), `pd 3506, r`(Actual Cartesian, RO),
-  `pd 230`(Power state = 12), `pd 116`(Robot types `1,1,1,1,1,0…`), `pd 2002, r`(이름 "Track"·"H1 evZ"), `pd 16077/16078, r`(소프트 리밋, NP).
-  없는 로봇은 `-1001 *Undefined robot*`, 없는 unit 리밋은 `-1509`.
-- 그래프: 스파크라인 4개가 온도·자원 카드에 흩어져 있었고 `preserveAspectRatio="none"` 이라 점·선이 늘어났으며 눈금이 없었다.
-
-### 조치(의도와 방법)
-
-- **2b73521 — 순수 모듈 `controller/diagnostics/robotAxes.ts`**: pd 파서(따옴표 밖 `=`·콤마, wrap), 116 연속 목록(0 이 끝),
-  type 1·7 은 Cartesian 없음, 리밋 정규화(max>min·|v|<1e6), 230 상태 문구. 샘플러는 구성(116·2002·16077·16078)을 캐시하고
-  수동 갱신·재연결·실패 후 진단 주기에만 다시 읽으며, 폴링은 쓰레드 + 230 + 로봇별 3504 + (kinematics 로봇) 3506. **Execute 를 쓰지 않는다.**
-  근거: PDB `Robot_Calibration/stop_limits.htm`·`Joint_Cartesian_Control/datalogging.htm`·`Controller_Settings/operationmodes.htm`·
-  `Controller_Settings/system identification.htm`.
-- **bdbaf9f — 웹뷰**: 축 카드(전체 폭) 로봇·축마다 막대 하나(양끝 = 소프트 리밋, 채움·표식 = 현재, 5% 근접 주의·밖 오류·이동 중
-  방향/변화량·%, 리밋 없으면 관측 범위 점선), 요약 줄. 「추이」 카드 하나에 CPU·앰프 온도·여유 메모리·accepted/s·clusters free 를
-  같은 차트 함수로(실제 픽셀 폭·y 눈금·영역·임계선 라벨·현재값·호버, null 끊김, ResizeObserver). 직교 좌표 카드는 로봇 번호 /
-  조인트 전용이면 그 사실. 전원 배지는 230 문구. I/O 칩 클릭 = 강제 토글(250 ms 미룸), 더블클릭 = 강제 해제(강제된 것만, 토글 취소).
-  카드 접힘은 `data-card` 이름으로 저장. 테스트 하니스 공용화(`dashboardHarness.ts`).
-
-### 검증
-
-- `npm test` **1646/1646**(신규 16건: robotAxes 7·dashboardCharts 6·dashboardDio 3). 실측 원문을 fixture 로 고정.
-- 브라우저(Edge headless) 미리보기로 다크·라이트·좁은 폭(560px) 배치 확인 — 모의 데이터.
-- 실기: 위 DataID·Execute 응답은 MCP 로 직접 확인. **새 확장 코드로 대시보드를 실기에 띄우지는 않았다**(사용자 창은 0.27.5) — verification §1-HA.
-- VSIX: `dist/gpl-language-support-0.27.11.vsix` — 1,732,533 bytes, SHA-256 `A3836FEB1220F664CF369181279E406D40DD7224CE08D2DE042C26EF8970CA31`.
-  경고는 기존 번들링 권고(372 파일)뿐. `pre-release-check` 는 「main 브랜치 아님(codex/domain-modules)」만 실패(작업 트리는 커밋 후 깨끗).
-
-### 남은 일
-
-- §3: MCP `controller_status` 의 `powerEnabled` 도 `Execute Controller.PowerEnabled`(4.2K5 에서 -712)라 항상 실패할 것 — `pd 230` 으로 바꿀 것.
-- `CStr` 이 아닌 DataID 라 정밀도 문제는 없다. 다중 로봇의 직교 좌표는 kinematics 가 있는 첫 로봇만 보인다(필요하면 선택 UI).
 
 ## 1-HB. 2026-11-04 세션 — 대시보드 I/O 칩 8열 격자 · Soft DIO 64 상한 실측 (0.27.12)
 
@@ -905,3 +861,45 @@ JointOnly · ctor Init · Catch 새 객체 · try-finally · thread-block/Mid ·
 - `npm test` 1767/1767, MCP 216/216. 새 테스트: 타입 자리 낱말 6경우, 클래스 `Sub Main`, 시각 키(안전 정수·같은 초), 두 창 저장소 병합, `statusUnknown`·`svnTarget`, 줄 이음 머리 줄·Rem, 완성 목록 캐시·지연 문서.
 - VSIX: `dist/gpl-language-support-0.27.21.vsix` — 1,842,519 bytes, SHA-256 `77924234DB9811F947FDDD6FD4FD0D2EA230CD4051E329782AC5E82DDBC42474`. 패키징 경고는 vsce 번들 권장 하나.
 - 미검증: 실제 VS Code 에서의 완성 목록 문서 표시(선택 시 채워지는지), 제어기 연동 경로(이번 변경은 제어기를 쓰지 않았다).
+
+## 1-HK. 2026-12-10 세션 — 수신함 26건(Sample Prep·Bio·LPC·Lib), 4갈래 병렬 처리 + 0.27.22 Marketplace 게시
+
+### 증상(요청)
+
+"기능 개선 요청 읽어서 작업 후 커밋하고 푸시한 뒤 릴리스 작업 후 VS Code 확장 배포까지." 수신함 최상위 26건(2026-11-13 ~ 12-09).
+11-17·11-18 보고의 상당수(preprocess 무시·라이브러리 함께 업로드 없음·프로시저 단위 제거 요청)는 사용자 VS Code 가 Marketplace 0.18.1 로 되돌아간 탓이었다 — 이번 게시로 Marketplace 가 0.27.x 가 된다.
+
+### 진행 방식
+
+- HEAD(`codex/domain-modules`)에서 `git worktree add`(`%TEMP%\gpl-wt3-*`, node_modules junction) 4갈래 + Sonnet 에이전트: `inbox3/{mcp,deploy,diag,nav}`. 조정자는 `docs/gpl-language/*` 실측 반영(2bf3faa).
+- 병합 충돌: `compilerChecks.ts`(코드 유니온·표·옵션 형 `CompilerCheckOptions & ValueCheckOptions`)·`diagnosticProvider.ts`·`package.json` 설정 두 개 — 모두 살림. nav 갈래가 문서 끝에 붙인 -772 절은 조정자의 common-mistakes 0-19 와 겹쳐 하나로 합침.
+- 정리: junction 을 먼저 `rmdir` 한 뒤 `worktree remove --force`(11-13 node_modules 소실 사고 재발 방지), 브랜치 삭제.
+
+### 조치(보고 → 수정)
+
+- **MCP 연결·경로**(3fdcb01·532a1c5)
+  - 11-13 deploy-routes / 12-09 clear-remote-folder: 대상 창이 미연결이고 같은 ip:port 에 연결된 다른 창이 있으면 `deploy_project` 가 보내지 않고 `CONSOLE_HELD_BY_OTHER_WINDOW`(`heldBy`·recovery 선택지). 자동 라우팅은 안 함(배포가 실행 창의 워크스페이스 설정 `gpl.deploy.preprocess` 등을 읽어 창을 몰래 바꾸면 설정이 빠짐) — 대신 `deploy_project{extensionInstanceId}` 로 명시. `clear_remote_folder` 는 확장의 `isControllerConnected` 선검사를 없애 `show_threads` 와 같은 `Show Thread` 경로로 묻는다.
+  - 12-03 ai-connect: 새 도구 `connect_controller {host?, port?, expectSerial?, extensionInstanceId?}`(내부 `gpl.ai.debug.connect` silent) — 연결 뒤 pd 110/114/109/101, 불일치면 끊고 `IDENTITY_MISMATCH`, 점유 창이면 `CONSOLE_HELD_BY_OTHER_WINDOW`, 디버그 세션 창의 장비 변경은 `DEBUG_SESSION_ACTIVE`. `extension-disconnected` 안내가 `ask-user` 대신 `connect_controller {host}`. 배포 뒤 창이 미연결이면 `consoleKept:false`. 확장 `isConnectArgs` 는 `interactive:false` 만으로 비대화형.
+  - 11-17 §2·11-18 §3: 확장 판이 0.27.14 미만인데 `preprocess` 를 넘기면 `precheckWarnings` 경고(`DEPLOY_OPTION_MIN_VERSIONS`). §3 「§1-HI ⑤」 세션 대상 폴더 창 우선 경로.
+- **배포·라이브러리**(f1204f7·b3e2547·f303403·c0a4953·a886372)
+  - 11-20 Bio: `svn status -q --xml` 파싱(`parseStatusXml`), 경고 경로는 작업 사본 기준 상대.
+  - 12-04 Save to Flash: 순수 `flashSavePlan.ts` + 같은 `resolveLibraryUploadPlan` — 라이브러리 먼저, 프로젝트 마지막, 폴더 단위 미러(그 폴더의 원격 전용 파일만 삭제, `/flash/projects` 자체는 손대지 않음). 라이브러리가 있으면 확인 모달에 목록·"로컬에 없는 원격 파일은 삭제"를 보임. AI 차단(`AI_BLOCKED`)은 그대로.
+  - 11-17 §1: 제외 기능이 꺼져 있을 때 "닿지 않는 라이브러리 파일 n개, x KB(실행 메모리 약 4.2배 추정)". 11-18 프로시저 단위 제거: `removeUnusedMembers`(0.27.15~)가 이미 함 — 회귀 테스트만.
+  - 12-07 low-memory: `recoverMemoryBeforeUpload` 가 이미 Stop·Unload 회수(보고는 0.18.1). 빈틈 — 워크스페이스 밖 프로젝트는 Unload 하지 않고 조용히 넘어감 → 회수 뒤에도 부족하면 경고. 차단은 하지 않음(10-26 결정).
+  - 11-30 upload ECONNRESET: `partialUpload`(올라간·실패·미시작 라이브러리, `compileMayFail`), UPLOAD 단계 연결 오류면 확장·MCP 모두 `CHECK_OPERATION`·`retryable:false`, `hostMismatch.mcp` 문구에 "GPL_HOST 설정값일 뿐".
+- **진단**(bfea80a, `src/language/checks/valueChecks.ts`): `split-multichar-separator`(Const·`Chr(13) & Chr(10)` 까지 풂)·`stream-close-not-in-finally`(정보, 빠른 수정 보류)·`cstr-on-string`(빠른 수정, `PDb` 는 문자열 DataID 110·420 만)·`nul-search-argument`·`self-tcp-connect`·`errorcode-out-of-range`(≥ 0 문서상 -807, |값| ≥ 100000 실측 -707 — 보고의 "-2000~-2999 응용 대역"은 문서 근거가 없어 쓰지 않음, 문서상 응용용은 -786·-1038)·`device-name-too-long`(63자)·`split-length-in-condition`(정보, 설정). `String.Split` 호버에 두 제약.
+- **심볼 해석**(018b0a1·de2aa72·4dc2e5d)
+  - 11-16 references: 폴백 스캔을 순수 `referenceScan.ts`(`runFallbackScan`) — 정의 파일 먼저, 8개씩 병렬, `includes(word)` 사전 필터, 묶음 사이 취소 확인, 로그 `cancelled=true`. VS Code 가 취소된 결과를 버리는 것은 못 바꾸므로 "빨리 끝내기"로 해결.
+  - 12-03 gpr source-missing: `dependencyCheck` 에 `modulesOf` — 패키지 범위(ProjectSource + ProjectLibrary 전이)가 정의한 Module 이면 범위 밖 사본을 후보에서 뺌.
+  - 12-07 -772: `ambiguous-public-reference`(`ambiguousPublic.ts`, `visibleFromOtherModule` 재사용, `CompilerCheckFinding.fixes[]` 후보별 한정). 12-09 `Dim a, b As T`: 파서가 이미 앞 이름에도 타입을 줌 — 테스트만.
+- **문서**(2bf3faa): datatypes(CStr 원인 확정·Const 초기화 식), common-mistakes 0-16~0-20(Split·Dim 묶음·ErrorCode·-772·NUL·긴 글 `=` 미확정), strings, file-io(ROMDISK 63자·스트림 Finally), networking(자기 접속·/rpc HTTP/0.9·com4 패리티·630), thread-safety(check-then-use).
+
+### 검증
+
+- 병합 트리 `npm test` 1806/1806, `controller-mcp` 224/224. 제어기 접속 없음 — 실기·UI 확인은 verification §1-HK.
+- VSIX(로컬): `dist/gpl-language-support-0.27.22.vsix` — 1,870,616 bytes, SHA-256 `3629462461922BA76B59A3F9D00F4F013CB4C9B21399DFCAD245695E6C3B5EA8`. 패키징 경고는 vsce 번들 권장 하나. Marketplace 게시본은 release 워크플로가 CI 에서 다시 패키징한 것이다.
+
+### 남은 일
+
+- 보류는 §3 「(2026-12-10, §1-HK)」, 실측 프로브·실사용 확인은 verification §1-HK ⑪.
+- 문서상 근거: String.Split https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/String/split.htm · Throw https://www2.brooksautomation.com/Controller_Software/Software_Reference/GPL_Dictionary/Exception_Handling/throw.htm · com 설정 https://www2.brooksautomation.com/Controller_Software/Software_Reference/PDB/Controller_Settings/com_serial_line.htm

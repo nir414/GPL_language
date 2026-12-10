@@ -11,6 +11,15 @@
 
 ## 확인 대기 항목
 
+- [ ] **(2026-12-10, §1-HK) 0.27.22 수신함 26건 처리분 — 실사용·실기 확인.**
+  ① 진단(제어기 불필요): Bio `Device_LeadshineRS.gpl` `HOME_NEG_LIMIT` 에 `ambiguous-public-reference` 가 뜨는지, 컴파일이 통과하는 V2·Bio 프로젝트에서 새 진단 9종의 오탐이 없는지(특히 `cstr-on-string`·`split-multichar-separator`).
+  ② 참조 찾기: Sample Prep `BdConfig.RIO1_IP` 를 연속 실행해 결과가 늘 2건인지, 취소 때 로그에 `cancelled=true` 가 남는지. ③ LPC `Gantry/PaL` `.gpr` 의 `ProjectSource 누락` 오탐 30여 건이 사라지는지.
+  ④ MCP(제어기 연결): 창 2개 중 하나가 연결된 상태에서 다른 창 폴더를 `deploy_project` → `CONSOLE_HELD_BY_OTHER_WINDOW`, `extensionInstanceId:<연결 창>` 으로 다시 보내면 업로드·컴파일까지 가는지(그 창 워크스페이스 밖 폴더의 설정 적용 포함).
+  ⑤ `connect_controller {host, expectSerial}` 연결·정체 확인, 불일치 때 실제로 끊기는지, host 생략 때 어느 주소로 붙는지(응답 `controller.ip` — launch.json > 설정 순). ⑥ 두 창 모두 미연결에서 `clear_remote_folder{confirm:true}` 성공.
+  ⑦ Save to Flash(사람이 실행): App → Gantry → PaL 이 모두 `/flash/projects` 에 갱신되는지, 확인 창의 라이브러리 목록, 라이브러리 폴더의 원격 전용 파일 삭제가 의도대로인지(라이브러리 폴더에 런타임 데이터 파일을 두는 프로젝트 주의).
+  ⑧ 한글 경로 SVN 작업 사본(Bio)에서 preflight 경로가 바르게(상대 경로로) 나오는지. ⑨ 라이브러리 업로드 중 연결이 끊길 때 `partialUpload`·`CHECK_OPERATION` 안내. ⑩ 워크스페이스 밖 프로젝트가 남은 저메모리에서 회수 뒤 경고.
+  ⑪ 실측 프로브(시뮬 제어기, 모션 없음 — 사용자 동의 뒤): `("a" & CRLF & "b").Split(CRLF)` 원소 수, 조건식 밖 `k = s.Split(",").Length`, 300자 넘는 두 글이 한 글자만 다를 때 `a = b`, ErrorCode 의 `-707` 상한, `/flash` 이름 63자 한계.
+
 - [ ] **(2026-11-13, §1-HJ) 0.27.21 완성 목록 — 실사용 확인(제어기 불필요).**
   ① 큰 워크스페이스(Sample Prep `V2`)에서 식별자를 입력할 때 완성 목록이 지연 없이 뜨는지(종전 체감과 비교).
   ② 목록에서 워크스페이스 심볼(사용자 Sub/Function)을 고르면 옆 설명 창에 시그니처·문서화 주석이 뜨는지 — 문서는 이제 선택될 때 만든다.

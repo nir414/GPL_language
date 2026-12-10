@@ -3,6 +3,22 @@
 확장·MCP 를 쓰는 다른 프로젝트 세션이 증상·개선 요청을 여기에 항목으로 덧붙인다. (2026-10-27 루트 `REQUESTS.md` 에서 `docs/requests.md` 로 옮김 — 외부 세션의 지침이 옛 경로를 가리키면 이 경로로 고친다.)
 처리한 항목은 처리 결과(버전·커밋)를 적고 `## 처리 완료` 로 옮긴다. (2026-10-21 Sample Prep 세션이 사용자 지시로 만들었다.)
 
+## 처리 결과 요약 (2026-12-10, 0.27.22)
+
+원본: `C:\Users\Doyun\Downloads\GPL_language_inbox` 최상위 26건(11-13 ~ 12-09). 코드·테스트로 반영(1806/1806, MCP 224/224), 제어기 실기·UI 확인은 하지 않았습니다. 상세는 `docs/ai-handoff.md` §1-HK, 각 보고 파일 끝의 `## 처리 결과`.
+
+| 보고 | 처리 | 남은 범위 |
+| --- | --- | --- |
+| deploy-routes-to-disconnected-window · clear-remote-folder-needs-window-connect · ai-connect-controller | `CONSOLE_HELD_BY_OTHER_WINDOW`, `clear_remote_folder` 창 연결 무관, 새 도구 `connect_controller`, 세션 대상 창 우선 경로 | 미연결 창 배포의 자동 라우팅(보류), host 생략 시 주소 순서 |
+| extension-reverted-to-marketplace-0.18.1 · unused-library-file-memory §2 | 0.27.22 Marketplace 게시, 옛 판이 모르는 옵션 경고 | — |
+| unused-library-file-memory §1 · unused-public-procedures-strip | 닿지 않는 라이브러리 파일 안내, 프로시저 단위 제거는 0.27.15 부터 있음 | — |
+| library-preflight-korean-path-mojibake | `svn status --xml`, 상대 경로 | 실사용 확인 |
+| save-to-flash-skips-libraries | 라이브러리 함께 저장(확인 모달에 목록) | /GPL·flash 판 차이 표시 |
+| upload-econnreset-leaves-partial-gpl · compile-second-project-low-memory-hang | `partialUpload`·`CHECK_OPERATION`, 회수 뒤 부족 경고 | 저메모리 차단(경고 전용 유지) |
+| references-cross-file-missed-on-cancel · gpr-source-missing-resolves-to-outside-copy | 폴백 스캔 가속·`cancelled=true`, 범위 안 Module 우선 | 실사용 확인 |
+| split·cstr·nul·self-tcp·errorcode·romdisk·stream-close·split-length · ambiguous-public-const-772 | 진단 9종 | 실측 프로브(Split CRLF, 긴 글 `=`, -707 상한) |
+| grouped-dim-types · const-initializer-expressions · com4-parity · dataid630 · string-equality · shared-field-check-then-use | 문서 반영(Dim 은 파서가 이미 동작) | check-then-use 린트·긴 글 `=` 최소 재현 |
+
 ## 처리 결과 요약 (2026-10-26, 0.18.0)
 
 원본: `C:\Users\Doyun\Downloads\GPL_language_inbox` 최상위 보고 22건. 코드·테스트로 반영했고(1413/1413, MCP 163/163) 제어기 실기·UI 확인은 하지 않았습니다. 상세는 `docs/ai-handoff.md` §1-FZ, 각 보고 파일 끝의 `## 처리 결과`.

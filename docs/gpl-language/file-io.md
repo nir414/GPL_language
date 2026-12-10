@@ -10,10 +10,19 @@ GPL(Guidance Programming Language)의 파일 입출력 API와 Flash 메모리 �
 ## 저장 경로와 Flash 메모리 특성
 
 - **Flash 경로**: `/flash/` — 영구 저장. **쓰기 횟수 수명 제한**이 있으므로 빈번한 쓰기를 피한다.
+  - **경로는 대소문자를 구분한다.** 실제 폴더가 `/flash/data/labware/` 일 때 `/flash/data/LABWARE/TLW.apon` 은 *file not found* 였다
+    (2026-11-13 Sample Prep 실측, G2400C). 문서상 근거는 찾지 못했다(실측만). 사용자 입력을 경로에 이어 붙이는 코드는 대소문자를 한 가지로 맞춘다.
 - **ROMDISK 경로**: `/ROMDISK/` — 휘발성 임시 저장, 직접 쓰기에 적합.
   - **부팅 직후에는 하위 폴더가 없다.** `StreamWriter`는 폴더를 만들지 않으므로 `/ROMDISK/tmp/...`에 처음 쓰면 `-508` *File not found*가 난다.
     쓰기 전에 `File.CreateDirectory`를 부르고 `-510`(이미 있음)은 성공으로 본다(아래 [common-mistakes 0-6-1](common-mistakes.md)).
     실기 확인(2026-10-22, Sample Prep `FileStore.gpl` `SafeSaveToFlash`): 최종 경로에만 폴더를 만들고 temp 경로에는 만들지 않아 첫 저장이 실패했다.
+  - **이름 한 칸은 63자까지.** `/ROMDISK/tmp/<이름>.tmp` 에서 파일 이름이 63자면 저장됐고 64자면 `-517` *File path too long* 이었다
+    (2026-11-18 Sample Prep 실측, G2400C 시뮬). 경로 전체가 아니라 이름 한 칸 길이로 보인다(추정 — 폴더 깊이는 바꿔 보지 않음). 문서에서 이 한계를 찾지 못했다.
+    사용자 이름·시각·번호를 이어 붙여 임시 파일 이름을 만들면 길이를 잘라 둔다. 확장은 리터럴 경로의 63자 넘는 칸을 경고한다.
+  - **장치 루트 자체는 만들지 않는다.** `File.CreateDirectory("/ROMDISK")`·`("/flash")`·`("/GPL")`(끝 슬래시 유무 무관)는 `-300`(Invalid device 계열)이 났다
+    (2026-11-05 Sample Prep 실측: `/ROMDISK` 장치는 정상이고 로거가 부모 폴더를 만들려고 장치 루트를 넘겼다가 실행 로그가 꺼졌다).
+    문서상 CreateDirectory 경로는 "장치 이름으로 시작해 새 디렉터리 이름으로 끝남"이다. 부모가 장치 루트면 건너뛴다. 확장은 문자열 리터럴 인자를
+    경고 진단 `create-directory-device-root` 로 알린다.
 - **Flash 쓰기 시간**: 안전 저장(temp 쓰기 + `.bak` 복사 + Copy·Delete) 한 번에 약 0.6~2.3 s가 걸렸다(2026-10-22 실측).
   명령 처리 스레드에서 동기로 저장하면 그 연결의 다음 응답이 그만큼 늦으므로, 잦은 저장은 워커 스레드 큐로 넘긴다.
 - 안전 저장 패턴: **ROMDISK에 임시 파일로 먼저 쓴 뒤 Flash로 이동(원자적 쓰기)**, 기존 파일은
@@ -128,6 +137,9 @@ crc = File.ComputeCRC("/flash/data/config.xml")
 
 ### 에러 처리
 1. **반환값 확인**: 모든 저장 작업의 반환값 확인 필수
+   - **스트림은 예외 경로에서도 닫는다.** `Try` 안에서 `New StreamWriter`/`StreamReader` 를 열고 `Close` 를 Try 본문 끝에만 두면 `Write` 가 던질 때 닫히지 않는다.
+     참조가 사라진 스트림을 런타임이 스스로 닫는지는 문서에서 찾지 못했다(미확인). 변수를 Try 밖에 선언하고 `Finally` 에서
+     `If Not (w Is Nothing) Then w.Close()` 로 닫는다(2026-11-16 Sample Prep 코드 리뷰). 확장은 이 꼴을 정보 진단으로 알린다.
 2. **백업 복구**: 저장 실패 시 백업에서 복구 고려
 3. **로그 모니터링**: Console 출력을 통한 작업 상태 확인
 

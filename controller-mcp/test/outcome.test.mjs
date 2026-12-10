@@ -263,3 +263,16 @@ test('classifyReachability: refused + 다른 로컬 프로세스의 ESTABLISHED 
   assert.equal(plain.observations.localConnections.measured, false);
   assert.doesNotMatch(plain.verdict, /PID/);
 });
+
+test('commandFailureResult: extension-disconnected 는 사용자 호출이 아니라 connect_controller 를 가리킨다 (2026-12-10)', async () => {
+  const { commandFailureResult } = await import('../src/outcome.js');
+  const err = Object.assign(new Error('창이 미연결'), {
+    code: 'extension-disconnected', sendOutcome: 'not-sent',
+    preSendCause: { state: 'extension-disconnected', detail: 'd', nextStep: 'connect_controller {host:"192.168.0.103"} 로 연결' },
+  });
+  const r = commandFailureResult('Show Thread', err);
+  assert.equal(r.outcome, 'not-sent');
+  assert.equal(r.reason, 'extension-disconnected');
+  assert.match(r.recommendedAction, /^call connect_controller/);
+  assert.doesNotMatch(r.recommendedAction, /ask-user/);
+});

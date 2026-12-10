@@ -17,6 +17,26 @@
 - 문자열: 비-세이프 (읽는 중 쓰기 발생 시 깨진 문자열 가능). 단순 대입은 세이프
 - 동적 배열(ReDim): 비-세이프. 다른 스레드가 접근 중 사이즈 변경 시 크래시 위험
 
+### 확인한 뒤 다시 읽지 않는다 (check-then-use)
+
+다른 스레드가 `Nothing` 으로 바꿀 수 있는 필드·배열 원소는 **지역 변수에 한 번 복사해 확인하고 그 지역 변수를 쓴다.**
+
+```vb
+' ❌ 확인과 사용 사이에 다른 스레드가 m_frame(tool) = Nothing 을 하면 -757
+If m_frame(tool) Is Nothing Then Return 0
+Return m_frame(tool).Stage
+
+' ✅
+Dim f As Frame
+f = m_frame(tool)
+If f Is Nothing Then Return 0
+Return f.Stage
+```
+
+폴링 스레드(상태 응답)가 로봇 작업 스레드가 수시로 비우는 필드를 위 ❌ 꼴로 읽다가 한 번 `-757 *Object not instantiated*` 로 응답이 실패한 사례가 있다
+(2026-12-04 Sample Prep Antibody 실기, 4.3C8 — 코드로 좁힌 **추정**, 재현 전). 핸들러에서 잡은 예외의 발생 위치(모듈·줄)를 `Exception` 에서 얻는 방법은
+문서에서 찾지 못했다 — 위치가 필요하면 단계마다 로그 문맥을 남긴다.
+
 ## 3) 세마포어로 Interlock 만들기
 
 Thread.TestAndSet를 이용해 간단한 스핀락(semaphore)을 구현할 수 있습니다.

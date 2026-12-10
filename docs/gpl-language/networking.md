@@ -185,6 +185,28 @@ Networking 클래스는 다음 역할로 구성됩니다.
   - Socket/TcpListener/TcpClient/UdpClient 모두에 동일 패턴으로 존재
   - 이미 닫혀있어도 에러 없음
 
+### 6.5 실측 함정 (4.2K5)
+
+- **제어기는 자기 자신에게 TCP 접속하지 못한다.** 같은 앱이 `TcpListener` 로 연 4000 번에 `Connect(New IPEndPoint("127.0.0.1", 4000))` 하면 약 77 s 뒤
+  `-1705 *Network timeout*`, 자기 주소(`Controller.PDb(420)`, 예 `"192.168.0.131"`)도 같았다. PC 에서는 같은 포트에 접속된다
+  (2026-11-26 LPC 실측, G1400A). 앱 안에서 자기 명령 포트를 클라이언트로 쓰지 말고 프로토콜 함수를 그 자리에서 부른다. 확장은 루프백 리터럴 주소를 경고한다.
+- **받은 글의 NUL(`Chr(0)`)** 은 `InStr`·`IndexOf` 줄 자르기를 멈추게 했다 — `Asc` 로 한 글자씩 걸러 낸다([common-mistakes 0-20](common-mistakes.md)). telnet 은 엔터를 CR NUL 로 보낼 수 있다.
+- **웹 서버 `/rpc` 응답에는 HTTP 상태 줄·헤더가 없다**(HTTP/0.9 꼴). `POST /rpc`(본문 `AppWeb.Poll(), App`,
+  [web_rpc](https://www2.brooksautomation.com/Controller_Software/Software_Reference/Custom_Web_Pages/Web_dictionary/web_rpc.htm))에 함수가 돌려준 글만 왔다.
+  PowerShell `Invoke-WebRequest` 는 `Received an invalid status line` 으로 실패하고 `curl --http0.9` 는 받는다. 브라우저 `fetch` 는 포트 80 에서 받아들였다(2026-11-26 LPC 실측).
+
+## 6-A) 시리얼 포트(/dev/comN) 실측
+
+문서상 com 설정은 [Serial Communications](https://www2.brooksautomation.com/Controller_Software/Introduction_To_The_Software/Communications/com_serial.htm)와
+[DataID 405~408](https://www2.brooksautomation.com/Controller_Software/Software_Reference/PDB/Controller_Settings/com_serial_line.htm)에 있다.
+
+- **com4(RS-485, unit 3) 패리티는 적용된다 — 단 포트가 다시 설정될 때만.** 문서상 406~408 unit 3 은 "always 8 / 1 / 0" 이지만,
+  "405 를 다른 속도로 열고 닫기 → 405 = 9600 · 408 = 2 로 열기" 뒤에는 8E1 장치(한영넉스 ML-D, PC-LINK)와 20/20 통신됐고 408 = 0·1 은 0/20 이었다.
+  속도는 그대로 두고 408 만 바꿔 다시 열면 선로 설정이 바뀌지 않았다(2026-11-30 LPC 실측, G1400A 4.2K5). 패리티·비트를 바꿀 때는 속도를 바꿨다 되돌려 연다.
+  포트를 연 직후 첫 요청 한두 개가 응답 없이 끝난 실행이 있었다(추정: 열린 직후 프레임 손실).
+- **DataID 630(Hardware MCP enabled) = 1 이어도 `/dev/com4` 는 열렸다**(열기·쓰기 오류 없음, 2026-11-30 LPC 실측). 문서상 630 은 com2 에만 영향이고 실측도 같았다.
+  com4 를 쓰려고 630 을 0 으로 바꾸고 재부팅을 요구하는 코드는 필요 없을 수 있다. 단 예전 다른 구성에서 com4 `-320` 관측이 있어 펌웨어·보드마다 다를 수 있다(한 번의 관측).
+
 ---
 
 ## 7) 적용 사례 (옛 Test_robot 프로젝트 — 현재 저장소에 없음)

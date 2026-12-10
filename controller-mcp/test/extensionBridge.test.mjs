@@ -506,3 +506,16 @@ test('주소 창 고르기: 작업 폴더의 창 → 연결된 창 → 설정 �
   assert.equal(pickAddressInstance([antibody, binder], { instanceId: 'antibody', projectDir: 'C:\\SVN\\pa\\Binder' }).via, 'explicit-instance');
   assert.equal(pickAddressInstance([ws('x', '')], {}), null);
 });
+test('콘솔 경로: 연결된 창이 없으면 리더가 아니라 세션 대상 폴더의 창이 접속한다(§1-HI ⑤, 2026-12-10)', () => {
+  const leader = { extensionInstanceId: 'leader', since: 1000, connected: false, leader: true, workspaceFolders: ['C:\\work\\other'] };
+  const mine = { extensionInstanceId: 'mine', since: 2000, connected: false, leader: false, workspaceFolders: ['C:\\work\\proj'] };
+  const r = pickConsoleRouteInstance([leader, mine], { projectDir: 'C:\\work\\proj\\App' });
+  assert.equal(r.instance.extensionInstanceId, 'mine');
+  assert.equal(r.via, 'workspace-match');
+  // 겹치는 창이 없거나 projectDir 가 없으면 종전대로 리더
+  assert.equal(pickConsoleRouteInstance([leader, mine], { projectDir: 'D:\\nowhere' }).instance.extensionInstanceId, 'leader');
+  assert.equal(pickConsoleRouteInstance([leader, mine]).via, 'leader');
+  // 연결된 창이 있으면 그 창이 우선(1402 단일 클라이언트)
+  const live = { extensionInstanceId: 'live', since: 3000, connected: true, leader: false, workspaceFolders: ['C:\\work\\third'] };
+  assert.equal(pickConsoleRouteInstance([leader, mine, live], { projectDir: 'C:\\work\\proj\\App' }).via, 'connected');
+});

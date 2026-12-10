@@ -598,9 +598,8 @@ export function activateAiDebugCommands(host: ExtensionHost): void {
 		}
 
 		// 쓰레드 게이트 — `stop_threads` 와 같은 정착 판정(Idle/Stopped/Error 는 막지 않는다, remoteFolderClear.judgeAiClearThreadGate). 확인 불가는 거절한다(§0.2).
-		if (!host.isControllerConnected) {
-			return { ok: false, error: 'not-connected', root, detail: '쓰레드 상태를 확인할 수 없어 지우지 않았습니다 — 제어기에 연결한 뒤 다시 호출하십시오.' };
-		}
+		// 창의 연결 상태를 미리 따지지 않는다 — MCP `show_threads` 는 미연결 창에서도 일시 접속해 응답을 받으므로(2026-12-09 보고),
+		// 같은 `sendCommandDetailed` 로 직접 물어 응답이 없을 때만 거절한다. 종전에는 미연결이면 묻지도 않고 not-connected 로 거절했다.
 		let threads: ReturnType<typeof parseThreadList> | null = null;
 		try {
 			const resp = await sendCommandDetailed(SHOW_THREAD_LIST_CMD);
@@ -609,6 +608,12 @@ export function activateAiDebugCommands(host: ExtensionHost): void {
 			threads = null;
 		}
 		if (threads === null) {
+			if (!host.isControllerConnected) {
+				return {
+					ok: false, error: 'not-connected', root,
+					detail: '이 창이 제어기에 연결돼 있지 않고 Show Thread 에도 응답을 받지 못해 쓰레드 상태를 확인할 수 없어 지우지 않았습니다 — 제어기에 연결한 뒤 다시 호출하십시오.',
+				};
+			}
 			return { ok: false, error: 'thread-state-unknown', root, detail: 'Show Thread 에 응답이 없어 지우지 않았습니다(동작 중일 수 있음). show_threads 로 확인한 뒤 다시 호출하십시오.' };
 		}
 		const threadGate = judgeAiClearThreadGate(threads);

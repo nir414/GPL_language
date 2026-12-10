@@ -190,11 +190,12 @@ export function electLeaderInstanceId(presences) {
  * 세션을 쥐고 있으면, 리더 창의 확장이 새로 접속을 열다 `ECONNREFUSED` 가 났고 AI 는 이를 제어기 이상으로 읽기 쉬웠다.
  * 리더는 레거시(IP) 큐 담당이라는 뜻일 뿐 접속과 무관하므로 콘솔 경로의 기준이 될 수 없다.
  *
- * 우선순위: 명시 instanceId → 창이 하나 → connected(여럿이면 그중 리더, 없으면 가장 먼저 뜬 것) → 리더 → 첫 번째.
- * 연결된 창이 없으면 어느 창이 접속해도 경쟁이 없으므로 종전대로 리더에 맡긴다(양쪽이 같은 규칙으로 계산한 값).
- * @returns {{instance, via:'explicit-instance'|'sole-instance'|'connected'|'leader'|'first'}|null}
+ * 우선순위: 명시 instanceId → 창이 하나 → connected(여럿이면 그중 리더, 없으면 가장 먼저 뜬 것) → **projectDir 를 품은 창** → 리더 → 첫 번째.
+ * 연결된 창이 없으면 어느 창이 접속해도 경쟁이 없다. 그때는 종전엔 리더였지만, 리더는 "가장 먼저 뜬 창"일 뿐 이 작업의 창이 아니다 —
+ * 세션 대상 폴더의 창이 일시 접속하게 한다(§1-HI ⑤, 2026-12-10). projectDir 가 없거나 겹치는 창이 없으면 종전대로 리더.
+ * @returns {{instance, via:'explicit-instance'|'sole-instance'|'connected'|'workspace-match'|'leader'|'first'}|null}
  */
-export function pickConsoleRouteInstance(instances, { instanceId } = {}) {
+export function pickConsoleRouteInstance(instances, { instanceId, projectDir } = {}) {
   if (!Array.isArray(instances) || instances.length === 0) return null;
   if (instanceId) {
     const hit = instances.find((p) => p.extensionInstanceId === instanceId);
@@ -207,6 +208,10 @@ export function pickConsoleRouteInstance(instances, { instanceId } = {}) {
   if (connected.length > 0) {
     const instance = connected.find((p) => p.leader) ?? [...connected].sort(bySince)[0];
     return { instance, via: 'connected' };
+  }
+  if (projectDir) {
+    const inWorkspace = matchWorkspaceInstances(instances, projectDir);
+    if (inWorkspace.length > 0) return { instance: [...inWorkspace].sort(bySince)[0], via: 'workspace-match' };
   }
   const leader = instances.find((p) => p.leader);
   if (leader) return { instance: leader, via: 'leader' };
@@ -320,7 +325,8 @@ export function assessWindowAddress(address) {
     workspace: address.workspace ?? null,
     detail: `확장 창${address.workspace ? `(${address.workspace})` : ''}이 제어기에 연결돼 있지 않다 — 창의 마지막 대상은 ${address.host}, 이 MCP 의 GPL_HOST 는 ${address.configuredHost} 다. `
       + '다른 장비일 수 있어 명령을 보내지 않았다.',
-    nextStep: 'VS Code 에서 GPL 연결',
+    // 마지막 대상이 GPL_HOST 와 달라 다른 장비일 수 있다 — 자동 연결하지 않고 host 를 명시해 부르게 한다(inbox 12-03).
+    nextStep: `connect_controller {host:"${address.host}"} 로 이 창을 연결한 뒤 다시 보낼 것 — 의도한 장비가 맞을 때만 이 host 로, 아니면 GPL_HOST(${address.configuredHost}) 를 명시한다. 장비를 확인하려면 expectSerial 을 함께 준다. 인자 없는 gpl.controller.connect 는 사람용 입력 상자를 띄우니 AI 는 쓰지 않는다`,
   };
 }
 
@@ -613,7 +619,7 @@ export async function resolveBridge(ip, { dir, mode = 'auto', wake = true, wakeW
    */
   const pick = () => {
     const instances = listExtensionInstances(ip, { dir });
-    const chosen = pickConsoleRouteInstance(instances, { instanceId });
+    const chosen = pickConsoleRouteInstance(instances, { instanceId, projectDir });
     if (!chosen) return null;
     return { available: true, reason: null, presence: chosen.instance, routeVia: chosen.via, instances };
   };

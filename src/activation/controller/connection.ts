@@ -500,7 +500,8 @@ export function activateConnection(host: ExtensionHost): ConnectionApi {
 	function isConnectArgs(v: unknown): v is ConnectArgs {
 		if (!v || typeof v !== 'object') { return false; }
 		const a = v as Record<string, unknown>;
-		return 'ip' in a || 'port' in a || 'save' in a || 'silent' in a;
+		// `interactive:false` 만 줘도 비대화형이다(현재 값으로 연결) — AI 가 인자 없는 호출(입력 상자)을 피하는 표기.
+		return 'ip' in a || 'port' in a || 'save' in a || 'silent' in a || a.interactive === false;
 	}
 
 	/** IP/port 확정 뒤 공통 절차: 프로젝트 컨텍스트 → testConnection(ErrorLog 1회) → 상태 반영 → 1403 자동 시작. */

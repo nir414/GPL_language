@@ -45,7 +45,7 @@ import {
   statusHint,
   isSuccess,
 } from './parse.js';
-import { IDENTITY_DATAIDS, POWER_STATE_DATAID, parseIdentity, createIdentityProbe, powerEnabledFromDataId } from './identity.js';
+import { IDENTITY_DATAIDS, POWER_STATE_DATAID, parseIdentity, createIdentityProbe, powerEnabledFromDataId, evaluateIdentity } from './identity.js';
 import { buildStackReport } from './stackUsage.js';
 import { localNamesAt, frameLocation, onlyNonCodeBetween, localSourceCandidates, callSiteLineOf, parseStackFrames } from './procedureLocals.js';
 import { readDeployLock, waitForDeployLockRelease, describeDeployLock, DEPLOY_GUARDED_COMMAND_RE } from './deployLock.js';
@@ -67,10 +67,14 @@ import {
   resolveControllerAddress,
   assessWindowAddress,
   describeAddressSource,
+  pickConsoleRouteInstance,
   DEFAULT_CONTROLLER_HOST,
   DEFAULT_CONTROLLER_PORT,
 } from './extensionBridge.js';
-import { preSendCauseOf, pickSessionWindow, routeMismatchOf, serverVersionWarning } from './routing.js';
+import {
+  preSendCauseOf, pickSessionWindow, routeMismatchOf, serverVersionWarning,
+  findConsoleHolder, consoleHeldResult, unsupportedOptionWarnings, deployWindowState,
+} from './routing.js';
 import { partitionStopTargets } from './stopTargets.js';
 import { sameSourceFile, splitLibraryQualifiedFile, nestedLibraryOf } from './libraryLocation.js';
 import { compilerCommandOptions, controllerResponseOutcome } from './commandOptions.js';
@@ -541,6 +545,9 @@ function consoleRouteHint() {
       return `${base} 창이 ${count}개지만 제어기에 연결된 창으로 나가므로 1402 단일 클라이언트 충돌이 없다.`;
     case 'explicit-instance':
       return `${base} 창이 ${count}개이고 지정된 창으로 나간다.`;
+    case 'workspace-match':
+      return `${base} 창이 ${count}개인데 어느 창도 제어기에 연결돼 있지 않아 세션 대상 폴더의 창이 접속한다(리더가 아님) — `
+        + 'ECONNREFUSED 가 나면 다른 창·GDE 가 방금 세션을 쥔 것일 수 있다.';
     default:
       return `${base} 창이 ${count}개인데 어느 창도 제어기에 연결돼 있지 않아 리더 창이 접속한다 — `
         + 'ECONNREFUSED 가 나면 다른 창이 방금 세션을 쥔 것일 수 있으니 extension_list 의 connected 를 확인할 것.';
@@ -1311,7 +1318,7 @@ tool('controller_status',
           channel: { port: currentPort(), state: cause.state, lastError: { kind: cause.state, message: String(err?.message ?? err) } },
           assessment: { state: cause.state, confidence: 'high', alternativeExplanations: [], controllerCrashConfirmed: false },
           controllerHealth: { state: 'unknown', reason: '명령을 보내지 않았다(not-sent) — 제어기 상태는 관측되지 않았다.' },
-          recommendedAction: `ask-user — ${cause.nextStep ?? cause.detail}`,
+          recommendedAction: cause.state === 'extension-disconnected' ? `call connect_controller — ${cause.nextStep}` : `ask-user — ${cause.nextStep ?? cause.detail}`,
           verdict: cause.detail,
           hostMismatch: base.transport.hostMismatch ?? null,
           hint: `${cause.detail} ${cause.nextStep ?? ''} 이 조회의 전송 결과: ${sendOutcomeOf(err)}.`.trim(),
@@ -1527,6 +1534,149 @@ tool('extension_resolve',
         connected: !!r.instance.connected,
         leader: !!r.instance.leader,
       },
+    });
+  });
+
+// ── 창 연결 (2026-12-10, inbox 12-03 · 12-09) ─────────────────────────────
+// 확장 창이 제어기에 연결돼 있지 않으면 배포는 일시 접속으로 되지만 Start·조회는 `extension-disconnected` 로 막혔고, AI 는 사용자에게
+// 연결 버튼을 눌러 달라고 해야 했다. 이 도구는 확장의 비대화형 연결(gpl.ai.debug.connect = gpl.controller.connect 의 인자 있는 형)을 부른다.
+// 인자 없는 `gpl.controller.connect` 는 사람용 입력 상자(IP 입력 → 저장 QuickPick)를 띄우고 아무도 답하지 않으면 취소된다.
+
+/** 창(instanceId)을 거쳐 pd 110·114·109·101 을 읽어 identity 로 — 연결 직후 **그 창이 붙은** 제어기를 확인한다(콘솔 경로가 다른 창일 수 있어 직접 지정). */
+async function readIdentityViaWindow(instanceId) {
+  const results = {};
+  for (const [key, id] of Object.entries(IDENTITY_DATAIDS)) {
+    try {
+      const res = await callExtensionCommand(currentHost(), 'gpl.controller.sendCommand', { command: `pd ${id}`, timeoutMs: 3000 }, { timeoutMs: 10_000, instanceId });
+      const raw = res?.ok && typeof res.result?.raw === 'string' ? res.result.raw : null;
+      results[key] = raw ? { ok: isSuccess(parseStatus(raw)), data: extractData(raw) } : { ok: false };
+    } catch {
+      results[key] = { ok: false };
+    }
+  }
+  return parseIdentity(results);
+}
+
+tool('connect_controller',
+  'VS Code 확장 창을 제어기 명령 콘솔에 **비대화형으로 연결**한다 — 창이 `connected:false`(`extension-disconnected`·not-sent)일 때 사용자에게 연결 버튼을 눌러 달라고 하지 말고 이것을 쓴다. ' +
+  '내부는 확장의 `gpl.ai.debug.connect`(= `gpl.controller.connect` 의 인자 있는 형)다. **인자 없는 `gpl.controller.connect` 는 사람용 입력 상자를 띄우므로 AI 는 extension_command 로 부르지 않는다.** ' +
+  '`host` 생략 = 창의 마지막 대상(launch.json·설정 순). **창의 마지막 대상이 이 MCP 의 GPL_HOST 와 다르면 다른 장비일 수 있으니 host 를 명시해 부르고**, 장비를 확인하려면 `expectSerial` 을 준다(자동 연결은 하지 않는다). ' +
+  '연결 뒤 `controllerIdentity`(pd 110 serial·114 ID·109 이름·101 모델)를 돌려주고, `expectSerial` 과 다르거나 serial 을 읽지 못하면 바로 연결을 끊고 `IDENTITY_MISMATCH` 로 돌려준다. ' +
+  '같은 제어기를 **다른 창이 이미 쥐고 있으면 뺏지 않고** `CONSOLE_HELD_BY_OTHER_WINDOW`(그 창 id·workspace)와 선택지를 돌려준다(명령 콘솔은 단일 클라이언트). ' +
+  '이미 그 제어기에 연결된 창이면 다시 연결하지 않고 정체만 읽는다(`alreadyConnected:true`). 연결만 하는 도구라 모션 게이트·사용자 확인이 없다. ' +
+  '창이 여럿이면 extensionInstanceId > 이 세션이 고정한 창(extension_resolve) > 세션 대상 폴더의 창 > 연결된 창/리더 순으로 고른다.',
+  {
+    host: z.string().optional().describe('연결할 제어기 IPv4. 생략하면 창의 마지막 대상'),
+    port: z.number().int().min(1).max(65535).optional().describe('명령 콘솔 포트(기본 창의 현재 값, 보통 1402)'),
+    expectSerial: z.union([z.string(), z.array(z.string())]).optional().describe('기대하는 제어기 serial(pd 110, 예: 0014FF-02300289). 다르면 연결을 끊고 IDENTITY_MISMATCH'),
+    extensionInstanceId: z.string().optional().describe('연결할 VS Code 창(extension_list 로 확인). 생략하면 위 순서로 선택'),
+  },
+  async ({ host, port, expectSerial, extensionInstanceId }) => {
+    await currentBridge({ force: true });
+    const all = listExtensionInstances(undefined, {});
+    if (all.length === 0) {
+      return textResult({
+        ok: false, error: 'EXTENSION_NOT_FOUND', sent: false,
+        detail: '살아 있는 확장 창이 없다 — VS Code 에서 GPL 확장이 실행 중이어야 연결할 수 있다.',
+        recovery: { action: 'ASK_USER', retryCurrentCommand: false, detail: 'extension_status {wake:true} 로 확장을 깨워 본 뒤에도 없으면 사용자에게 VS Code 실행을 요청할 것.' },
+        transport: transportInfo(),
+      });
+    }
+    // ── 창 고르기 ──
+    let win;
+    let via;
+    if (extensionInstanceId) {
+      const r = resolveExtensionInstance(undefined, { instanceId: extensionInstanceId });
+      if (!r.ok) return textResult({ ...r, sent: false, recovery: { action: 'RESOLVE_EXTENSION', retryCurrentCommand: false, detail: 'extension_list 로 살아 있는 창의 id 를 확인할 것.' } });
+      win = r.instance;
+      via = 'explicit-instance';
+    } else {
+      const pinned = pinnedInstanceId ? all.find((p) => p.extensionInstanceId === pinnedInstanceId) : null;
+      const sess = pinned ? null : pickSessionWindow(all, sessionTarget?.dir ?? process.cwd());
+      const chosen = pinned ? { instance: pinned, via: 'pinned' } : (sess ?? pickConsoleRouteInstance(all));
+      win = chosen.instance;
+      via = chosen.via;
+    }
+    const wantHost = typeof host === 'string' && host.trim() ? host.trim() : null;
+    const targetIp = wantHost ?? (win.ip ?? currentHost());
+    const targetPort = port ?? (Number.isInteger(win.port) ? win.port : currentPort());
+    const sameTarget = String(win.ip ?? '').trim().toLowerCase() === targetIp.toLowerCase() && (!Number.isInteger(win.port) || win.port === targetPort);
+    const alreadyConnected = win.connected === true && sameTarget;
+    const windowInfo = { extensionInstanceId: win.extensionInstanceId, workspace: win.workspace ?? null, via };
+
+    if (!alreadyConnected) {
+      // 이 창이 다른 제어기에 연결돼 디버그 세션을 쥐고 있으면 연결을 바꾸지 않는다 — 세션이 끊긴다.
+      if (win.connected === true && win.debugSessionActive === true) {
+        return textResult({
+          ok: false, error: 'DEBUG_SESSION_ACTIVE', sent: false, window: windowInfo,
+          detail: `창이 ${win.ip}:${win.port ?? '?'} 에 연결돼 디버그 세션을 쥐고 있다 — ${targetIp}:${targetPort} 로 바꾸면 세션이 끊긴다.`,
+          recovery: { action: 'ASK_USER', retryCurrentCommand: false, detail: '사용자 동의를 받은 뒤 디버그 세션을 끝내거나, extensionInstanceId 로 다른 창을 지정할 것.' },
+        });
+      }
+      // 같은 제어기를 다른 창이 쥐고 있으면 뺏지 않는다.
+      const holder = findConsoleHolder(all, { excludeId: win.extensionInstanceId, ip: targetIp, port: targetPort });
+      if (holder) {
+        logLine(`  connect 전송 안 함 | CONSOLE_HELD_BY_OTHER_WINDOW (대상 창 ${win.extensionInstanceId}, 점유 창 ${holder.extensionInstanceId})`);
+        return textResult({ ...consoleHeldResult({ window: win, holder, ip: targetIp, port: targetPort, action: 'connect' }), transport: transportInfo() });
+      }
+      let res;
+      try {
+        res = await callExtension('gpl.ai.debug.connect', { silent: true, ...(wantHost ? { ip: wantHost } : {}), ...(port ? { port } : {}) },
+          { timeoutMs: 30_000, instanceId: win.extensionInstanceId });
+      } catch (err) {
+        return textResult({ ok: false, error: 'bridge-unavailable', detail: err?.message ?? String(err), sent: false, window: windowInfo, hint: 'extension_status 로 확장 브리지를 확인할 것.' });
+      }
+      const r = res?.ok ? res.result : null;
+      if (!r?.ok) {
+        const detail = String(r?.error ?? res?.detail ?? res?.error ?? 'unknown');
+        logLine(`  connect 실패 ${targetIp}:${targetPort} — ${detail}`);
+        return textResult({
+          ok: false, error: 'CONNECT_FAILED', connected: false, window: windowInfo, controller: { ip: r?.ip ?? targetIp, port: r?.port ?? targetPort },
+          detail,
+          hint: /ECONNREFUSED|probe-failed|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH/.test(detail)
+            ? '명령 콘솔이 응답하지 않았다 — 열려 있는 VS Code 창 외에 GDE·다른 PC 가 단일 클라이언트 연결을 쥐고 있거나 주소가 틀렸을 수 있다(원인 미확정). 제어기 다운으로 결론내지 말고 controller_status 로 관측할 것.'
+            : undefined,
+          transport: transportInfo(),
+        });
+      }
+      // presence 가 연결 상태를 반영할 때까지 잠깐 기다린다 — 이후 도구의 경로 선택이 이 창을 보게.
+      for (let i = 0; i < 20; i++) {
+        if (listExtensionInstances(undefined, {}).find((p) => p.extensionInstanceId === win.extensionInstanceId)?.connected === true) break;
+        await sleep(150);
+      }
+      bridgeState.checkedAt = 0;
+      controllerAddress({ force: true });
+    }
+
+    const identity = await readIdentityViaWindow(win.extensionInstanceId);
+    const mismatch = expectSerial !== undefined ? evaluateIdentity(identity, expectSerial) : null;
+    if (mismatch) {
+      let disconnected = false;
+      try {
+        const d = await callExtension('gpl.ai.debug.disconnect', {}, { timeoutMs: 15_000, instanceId: win.extensionInstanceId });
+        disconnected = d?.ok === true;
+      } catch { /* 끊기 실패는 아래 응답에 알린다 */ }
+      logLine(`  connect ${targetIp}:${targetPort} — IDENTITY_MISMATCH (${mismatch.reason}), 연결 ${disconnected ? '해제' : '해제 실패'}`);
+      return textResult({
+        ok: false, error: 'IDENTITY_MISMATCH', connected: !disconnected, disconnected, window: windowInfo,
+        controller: { ip: targetIp, port: targetPort },
+        controllerIdentity: identity, identityMismatch: mismatch,
+        detail: `${mismatch.message} ${disconnected ? '연결을 끊었다.' : '연결을 끊지 못했다 — extension_command gpl.ai.debug.disconnect 로 끊을 것.'}`,
+        recovery: { action: 'ASK_USER', retryCurrentCommand: false, detail: '다른 장비에 붙었을 수 있다 — host/expectSerial 을 확인하고 사용자에게 어느 장비인지 물을 것.' },
+        transport: transportInfo(),
+      });
+    }
+    const envMismatch = expectSerial === undefined ? evaluateIdentity(identity, process.env.GPL_EXPECTED_SERIAL) : null;
+    logLine(`  connect ${targetIp}:${targetPort} — ${alreadyConnected ? '이미 연결' : '연결'}, serial ${identity?.serial ?? '?'}`);
+    return textResult({
+      ok: true, connected: true, alreadyConnected, window: windowInfo,
+      controller: { ip: targetIp, port: targetPort },
+      controllerIdentity: identity,
+      ...(identity === null ? { identityNote: '연결은 됐지만 pd 110·114·109·101 을 읽지 못했다 — 장비를 확인하지 못했다. expectSerial 을 줬다면 IDENTITY_MISMATCH 로 끊었을 것이다.' } : {}),
+      ...(envMismatch ? { identityMismatch: envMismatch } : {}),
+      ...(CONFIGURED_HOST && CONFIGURED_HOST.toLowerCase() !== targetIp.toLowerCase()
+        ? { note: `이 MCP 의 GPL_HOST(${CONFIGURED_HOST})와 다른 장비(${targetIp})다 — 이후 도구는 연결된 창의 주소를 따른다.` } : {}),
+      transport: transportInfo(),
     });
   });
 
@@ -1789,7 +1939,13 @@ tool('clear_remote_folder',
       return textResult({ ok: false, error: res?.error ?? 'bridge-failed', detail: res?.detail ?? null, transport: transportInfo() });
     }
     logLine(`  ${confirm ? 'clear' : 'preview'} ${res.result?.root ?? root ?? '/GPL'} — ${JSON.stringify(res.result?.deleted ?? res.result?.targets ?? [])}`);
-    return textResult({ ...(res.result ?? {}), transport: transportInfo() });
+    // 쓰레드 상태를 확인하지 못해 지우지 않은 경우 — 다음 단계를 사용자 호출이 아니라 도구로 가리킨다(12-09).
+    const unconfirmed = res.result?.ok === false && ['not-connected', 'thread-state-unknown'].includes(res.result.error);
+    return textResult({
+      ...(res.result ?? {}),
+      ...(unconfirmed ? { sent: false, recommendedAction: 'show_threads 로 쓰레드 상태를 관측하고(같은 상태에서 되면 일시적 무응답), 창이 연결돼 있지 않으면 connect_controller 로 연결한 뒤 clear_remote_folder 를 다시 호출할 것 — 인자 없는 gpl.controller.connect 는 사람용 입력 상자를 띄운다.' } : {}),
+      transport: transportInfo(),
+    });
   });
 
 // ── 자동화 대상 프로젝트 (2026-08-31 개선안 §15~§27) ──────────────────────
@@ -2074,6 +2230,7 @@ tool('deploy_project',
     timeoutMs: z.number().int().min(5000).max(600000).optional().describe('확장 명령 응답 대기(ms, 기본 240000 — 업로드+컴파일은 오래 걸린다)'),
     idempotencyKey: z.string().optional().describe('같은 키의 배포가 진행 중이면 새로 시작하지 않는다. 생략하면 (명령+대상 폴더)로 자동 생성'),
     verbose: z.boolean().optional().describe('true면 결과 본문 원문(해시·전체 목록 포함). 기본은 축약본 — 판단에 필요한 필드는 모두 남는다'),
+    extensionInstanceId: z.string().optional().describe('배포를 수행할 VS Code 창을 직접 지정. 생략하면 projectDir 를 품은 창. `CONSOLE_HELD_BY_OTHER_WINDOW` 에서 점유 창에 배포를 넘길 때 그 창의 id 를 준다 — 그 창의 워크스페이스 설정·편집기 상태가 적용된다'),
     preprocess: z.union([
       z.literal(false),
       z.object({
@@ -2088,7 +2245,7 @@ tool('deploy_project',
       + '이름으로 닿지 않는 라이브러리 파일 제외, removeUnusedMembers=라이브러리 안의 닿지 않는 선언(Sub·Function·Class·Const…)을 빈 줄로, '
       + 'keepFiles=늘 남길 파일/Module/선언(Name·Container.Name). 결과는 result.preprocess(줄인 바이트·제외 파일·removedMembers)'),
   },
-  async ({ mode, project, projectDir, projectFile, saveDirty, confirmStart, ignoreCompileStale, timeoutMs, idempotencyKey, verbose, preprocess }) => {
+  async ({ mode, project, projectDir, projectFile, saveDirty, confirmStart, ignoreCompileStale, timeoutMs, idempotencyKey, verbose, preprocess, extensionInstanceId: explicitInstanceId }) => {
     const m = mode ?? 'build';
     const command = m === 'quick'
 		? 'gpl.quickCompile'
@@ -2121,7 +2278,21 @@ tool('deploy_project',
     // 종전에는 요청을 공용 큐에 던져 **먼저 집은 창**이 실행했고, 다른 워크스페이스의 창이 남의 배포를 할 수 있었다.
     const instances = listExtensionInstances(currentHost(), {});
     let instanceId;
-    if (instances.length > 0) {
+    /** 배포를 수행할 창의 presence — 끝난 뒤 연결 상태(consoleKept)와 점유 창 판정에 쓴다. */
+    let deployWindow = null;
+    if (explicitInstanceId) {
+      // 창을 직접 지정 — IP 로 거르지 않는다(점유 창에 배포를 넘기는 길, 11-13).
+      const pick = resolveExtensionInstance(undefined, { instanceId: explicitInstanceId });
+      if (!pick.ok) {
+        return textResult({
+          ok: false, mode: m, command, error: pick.error, detail: pick.detail, candidates: pick.candidates, sent: false, outcome: SEND_OUTCOME_NOT_SENT,
+          recovery: { action: 'RESOLVE_EXTENSION', retryCurrentCommand: false, detail: 'extension_list 로 살아 있는 창의 id 를 확인할 것.' },
+          transport: transportInfo(),
+        });
+      }
+      instanceId = pick.instance.extensionInstanceId;
+      deployWindow = pick.instance;
+    } else if (instances.length > 0) {
       const pick = resolveExtensionInstance(currentHost(), { projectDir: args.projectDir ?? sessionTarget?.dir ?? undefined });
       if (!pick.ok && instances.length > 1) {
         return textResult({
@@ -2139,6 +2310,20 @@ tool('deploy_project',
         });
       }
       instanceId = pick.ok ? pick.instance.extensionInstanceId : undefined;
+      deployWindow = pick.ok ? pick.instance : null;
+    }
+    // 대상 창이 제어기에 연결돼 있지 않은데 같은 제어기를 **다른 창이 쥐고 있으면** 보내지 않는다 — 1402 는 단일 클라이언트라
+    // 그 창이 접속하면 항상 거부되고(ECONNREFUSED), 종전에는 이것이 CONTROLLER_UNVERIFIED 로만 보여 원인이 가려졌다(11-13).
+    // 점유 창으로 자동 라우팅하지 않는다: 배포는 실행 창의 워크스페이스 설정(gpl.deploy.preprocess 등)과 편집기 상태(saveDirty)를 쓰므로
+    // 조용히 창을 바꾸면 결과가 달라진다 — 호출자가 extensionInstanceId 로 명시해 넘긴다.
+    if (!explicitInstanceId && deployWindow && deployWindow.connected === false) {
+      const holder = findConsoleHolder(listExtensionInstances(undefined, {}), {
+        excludeId: deployWindow.extensionInstanceId, ip: deployWindow.ip, port: deployWindow.port,
+      });
+      if (holder) {
+        logLine(`  deploy 전송 안 함 | CONSOLE_HELD_BY_OTHER_WINDOW (대상 창 ${deployWindow.extensionInstanceId}, 점유 창 ${holder.extensionInstanceId})`);
+        return textResult({ ...consoleHeldResult({ window: deployWindow, holder, ip: deployWindow.ip, port: deployWindow.port, action: 'deploy' }), mode: m, command, transport: transportInfo() });
+      }
     }
     const requestedAt = Date.now();
     let res;
@@ -2227,8 +2412,16 @@ tool('deploy_project',
     const body = verbose === true || !out.result || typeof out.result !== 'object'
       ? out
       : { ...out, result: compactOperationResult(out.result) };
+    // 연결된 확장 판이 모르는 옵션은 조용히 무시된다 — 결과에 흔적이 없으므로 판으로 알린다(11-17·11-18).
+    const optionWarnings = unsupportedOptionWarnings({ preprocess }, deployWindow?.extensionVersion ?? bridgeState.presence?.extensionVersion);
+    // 배포를 수행한 창이 끝난 뒤에도 미연결이면 후속 조회·Start 가 막힌다 — 응답에서 먼저 알린다(12-03).
+    const windowState = deployWindow
+      ? deployWindowState(deployWindow, listExtensionInstances(undefined, {}).find((p) => p.extensionInstanceId === deployWindow.extensionInstanceId))
+      : null;
     return textResult({
       ...body,
+      ...(optionWarnings.length > 0 ? { precheckWarnings: optionWarnings } : {}),
+      ...(windowState?.consoleKept === false ? { consoleKept: false, windowState: { window: windowState.window, nextStep: windowState.nextStep } } : {}),
       ...(out.ok ? {
         next: 'none',
         hint: '배포가 끝났고 결과는 이 응답에 다 있다 — operation_status 재조회나 Show Memory 같은 재확인 없이 다음 단계로 진행할 것.',

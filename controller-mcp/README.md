@@ -138,6 +138,16 @@ Public Function Clamp(value As Number, min As Number, max As Number) As Number
   **확장은 떠 있고 이 서버가 보는 제어기와 다른 IP 에 연결된 것**이다. 브리지 모드(auto/only)의 서버는 주소를 확장 창에서
   따오므로(§1-GV) 이 사유는 `GPL_BRIDGE=off` 로 직접 접속을 고정한 개발 설정에서만 나온다 — 그때는 `GPL_HOST` 를 고치고 `/mcp` 재연결.
   같은 사실은 `controller_status.hostMismatch`·`project_target`·`extension_resolve(EXTENSION_HOST_MISMATCH)`·`diagnostic_snapshot` 에도 실린다.
+- `connect_controller(host?, port?, expectSerial?, extensionInstanceId?)` — 창이 제어기에 연결돼 있지 않을 때(`extension-disconnected`·not-sent) **AI 가 직접 창을 연결**한다.
+  내부는 확장의 `gpl.ai.debug.connect`(= `gpl.controller.connect` 의 인자 있는 형)다. 인자 없는 `gpl.controller.connect` 는 사람용 입력 상자를 띄우므로
+  AI 는 `extension_command` 로 부르지 않는다. `host` 생략 = 창의 마지막 대상. 그 대상이 `GPL_HOST` 와 다르면 다른 장비일 수 있어 `host` 를 명시하고
+  `expectSerial` 로 확인한다(자동 연결 없음). 연결 뒤 `controllerIdentity`(pd 110·114·109·101)를 돌려주고, `expectSerial` 과 다르거나 serial 을 읽지 못하면
+  연결을 끊고 `IDENTITY_MISMATCH`. 같은 제어기를 다른 창이 쥐고 있으면 뺏지 않고 `CONSOLE_HELD_BY_OTHER_WINDOW`. 모션과 무관해 확인 게이트가 없다.
+- `CONSOLE_HELD_BY_OTHER_WINDOW` — 대상 창이 미연결인데 같은 제어기(ip:port)에 연결된 **다른 창**이 있으면 `deploy_project`·`connect_controller` 가 보내지 않고
+  점유 창(`heldBy{extensionInstanceId, workspace}`)과 선택지를 돌려준다(명령 콘솔은 단일 클라이언트라 접속하면 항상 ECONNREFUSED — 종전엔 `CONTROLLER_UNVERIFIED` 로만 보였다).
+  점유 창에 배포를 넘기려면 `deploy_project` 에 `extensionInstanceId` 를 명시한다(그 창의 워크스페이스 설정·편집기 상태가 적용되므로 자동 라우팅하지 않는다).
+  배포를 수행한 창이 끝난 뒤에도 미연결이면 응답에 `consoleKept:false`·`windowState.nextStep`(`connect_controller`)이 붙고,
+  연결된 확장 판이 모르는 옵션(`preprocess`, v0.27.14 부터)은 `precheckWarnings` 에 한 줄로 알린다.
 - `extension_command(command, args?, timeoutMs?)` — 확장 명령(`gpl.*`) 실행. 제어기 콘솔 명령이 아니라 **확장 기능**을 쓴다:
   `gpl.deploy`(/GPL 업로드+Compile) · `gpl.quickCompile` · `gpl.uploadStart`(업로드+Start) · `gpl.start` · `gpl.controller.pushBreakpoints`/`pullBreakpoints` ·
   `gpl.ai.debug.getState`/`getConnectionState`/`setBreakpoint`/`evaluate`/`loop` · `gpl.diagnosticSnapshot` ·

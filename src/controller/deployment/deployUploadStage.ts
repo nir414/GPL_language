@@ -28,7 +28,7 @@ import type { LibraryUpload } from './libraryUploadPlan';
 import { stopGateLabelFor, uploadLockStageFor } from './deployModes';
 import { runStopGate } from './deployStopStage';
 import { recoverMemoryBeforeUpload } from './deployMemoryRecovery';
-import { preparePreprocess } from './deployPreprocessStage';
+import { adviseUnreachableLibraryFiles, preparePreprocess } from './deployPreprocessStage';
 import { recordUploadedLibrary } from './libraryPreflightStage';
 
 /** 업로드 작업의 결과 — 예외를 던지지 않고 돌려준다(Promise.all에서 다른 쪽을 끝까지 기다리기 위해). */
@@ -103,6 +103,7 @@ export async function runUploadAndStopPhase(ctx: DeployContext, project: DeployP
     // 변경 파일 경로(autoOnSave)도 같은 사본의 같은 상대 경로를 올린다(미사용 제외된 파일은 사본에 없어 건너뛴다).
     const prepared = preparePreprocess(ctx, project, target);
     ctx.preprocess = prepared;
+    if (!prepared?.options.excludeUnreachableLibraryFiles) { adviseUnreachableLibraryFiles(ctx, project, target); }
     const projectUploadDir = prepared?.uploadDirFor(options.projectDir) ?? options.projectDir;
     const uploadChangedFiles = prepared
         ? changedFiles.map(f => path.join(projectUploadDir, path.relative(options.projectDir, f)))

@@ -25,6 +25,7 @@ import type { ReachReason, SourceReferenceInfo } from '../../project/sources/sou
 import { scanSourceMembers } from '../../project/sources/memberScan';
 import { computeMemberReachability } from '../../project/sources/memberReachability';
 import type { MemberUnitFile, RemovedMember } from '../../project/sources/memberReachability';
+import { formatBytes } from '../../util/formatBytes';
 import { isPathUnder, normalizePathKey } from '../../util/pathKey';
 
 export interface DeployPreprocessOptions {
@@ -413,6 +414,21 @@ export interface DeployPreprocessSummary {
     /** 구조를 읽지 못해 선언 단위 제거를 하지 않은 라이브러리 파일. */
     memberShakeIrregular?: { remotePath: string; reason: string }[];
     note?: string;
+}
+
+/** 소스 바이트당 실행 메모리 배수 — 실측(Sample Prep, 2026-11-17: 안 쓰는 라이브러리 파일 소스 53.9 KB → 여유 메모리 0.227 MB, 약 4.2배). 추정치다. */
+export const RUNTIME_MEMORY_PER_SOURCE_BYTE = 4.2;
+
+/**
+ * 미사용 제외가 꺼져 있을 때 "닿지 않는 라이브러리 파일"을 정보로 알리는 문장(없으면 undefined). 파일 수·소스 바이트는 도달성 판정 결과이고
+ * 실행 메모리는 `RUNTIME_MEMORY_PER_SOURCE_BYTE` 로 곱한 추정이다.
+ */
+export function describeUnreachableLibraryFiles(excluded: readonly Pick<ExcludedSource, 'bytes'>[]): string | undefined {
+    if (excluded.length === 0) { return undefined; }
+    const bytes = excluded.reduce((n, e) => n + e.bytes, 0);
+    return `참고: 이름으로 닿지 않는 라이브러리 파일 ${excluded.length}개, 소스 ${formatBytes(bytes)} 를 함께 올립니다 `
+        + `(실행 메모리 약 ${RUNTIME_MEMORY_PER_SOURCE_BYTE}배 ≈ ${formatBytes(Math.round(bytes * RUNTIME_MEMORY_PER_SOURCE_BYTE))} 추정, 실측 Sample Prep 2026-11-17). `
+        + 'gpl.deploy.preprocess 의 excludeUnreachableLibraryFiles 를 켜면 배포 사본에서 뺍니다(원본은 그대로).';
 }
 
 /** 요약에 싣는 남긴 파일 목록 상한(작업 기록 크기). */

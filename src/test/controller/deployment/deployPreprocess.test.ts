@@ -4,13 +4,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { test } from '../../harness';
 import {
+    describeUnreachableLibraryFiles,
     ensureTrailingNewline,
     isPreprocessActive,
     preprocessUndefinedSymbolHint,
     resolvePreprocessOptions,
     rewriteGprWithout,
 } from '../../../controller/deployment/deployPreprocess';
-import { preparePreprocess, preprocessStageDir } from '../../../controller/deployment/deployPreprocessStage';
+import { adviseUnreachableLibraryFiles, preparePreprocess, preprocessStageDir } from '../../../controller/deployment/deployPreprocessStage';
 import type { DeployContext } from '../../../controller/deployment/deployContext';
 import type { DeployProjectInfo } from '../../../controller/deployment/deployPrecheck';
 import type { DeployTarget } from '../../../controller/deployment/deployTargetStage';
@@ -232,6 +233,76 @@ test('deployPreprocessStage: 사본의 .gpl 은 끝 줄바꿈으로 끝나고(-5
         assert.strictEqual(byFile['/GPL/PaL/Core_Parse.gpl'], 'name pra referenced from /GPL/App/App.gpl:4');
         assert.strictEqual(s.keptCount, s.kept!.length);
         assert.ok(prepared.declaredInOriginal('parseline') && !prepared.declaredInOriginal('staged_setup'));
+    } finally {
+        fs.rmSync(ws.projects, { recursive: true, force: true });
+        fs.rmSync(preprocessStageDir(ip, ''), { recursive: true, force: true });
+    }
+});
+
+test('deployPreprocessStage: 미사용 제외가 꺼져 있어도 닿지 않는 라이브러리 파일 수·KB·실행 메모리 추정을 정보로 남기고, 파일은 건드리지 않는다', () => {
+    const ws = makeWorkspace();
+    try {
+        const gprPath = path.join(ws.app, 'Project.gpr');
+        const gprText = fs.readFileSync(gprPath, 'utf8');
+        const project: DeployProjectInfo = { gprPath, gprText, gprInfo: parseGpr(gprText), folderName: 'App', projectName: 'App' };
+        const target = {
+            directActive: true,
+            ftpProjectDir: '/GPL/App',
+            libraryPlan: { uploads: [{ raw: 'PaL', localDir: ws.pal, remoteDir: '/GPL/PaL' }], covered: [], embedded: [], skipped: [], unresolved: [] },
+        } as unknown as DeployTarget;
+        const ctx = fakeContext(ws.app, {}, '10.250.0.4');
+        adviseUnreachableLibraryFiles(ctx, project, target);
+        // 안 불리는 파일: Net_Client(NTC)·Frame_Tool(FTL). 불리는 파일: Core_Parse(PRA)·Flow_Recorder(FLR, 문자열 진입점).
+        assert.strictEqual(ctx.result.precheckWarnings.length, 1);
+        assert.match(ctx.result.precheckWarnings[0], /닿지 않는 라이브러리 파일 2개, 소스 [\d.]+ [KB]+ 를/);
+        assert.match(ctx.result.precheckWarnings[0], /4\.2배/);
+        assert.strictEqual(ctx.result.preprocess, undefined);
+        // 클래식 경로·변경 파일 경로는 하지 않는다.
+        const classic = fakeContext(ws.app, {}, '10.250.0.4');
+        adviseUnreachableLibraryFiles(classic, project, { ...target, directActive: false } as DeployTarget);
+        assert.deepStrictEqual(classic.result.precheckWarnings, []);
+        assert.ok(fs.existsSync(path.join(ws.pal, 'Net_Client.gpl')));
+    } finally {
+        fs.rmSync(ws.projects, { recursive: true, force: true });
+    }
+});
+
+test('deployPreprocess: describeUnreachableLibraryFiles — 없으면 undefined, 있으면 KB 와 4.2배 추정 MB', () => {
+    assert.strictEqual(describeUnreachableLibraryFiles([]), undefined);
+    const note = describeUnreachableLibraryFiles([{ bytes: 44596 }, { bytes: 9267 }])!;
+    assert.match(note, /2개, 소스 52\.\d KB/);
+    assert.match(note, /≈ 2\d\d\.\d KB 추정/);
+});
+
+test('deployPreprocessStage: removeUnusedMembers — 쓰는 모듈 안의 불리지 않는 Public Function·Sub(Data_Apon 의 GetDbl 꼴)이 제거 대상이고 불리는 것은 남는다', () => {
+    const ws = makeWorkspace();
+    const ip = '10.250.0.5';
+    try {
+        fs.writeFileSync(path.join(ws.pal, 'Core_Parse.gpl'), [
+            'Module PRA',
+            '    Public Sub ParseLine(s As String)',
+            '    End Sub',
+            '    Public Function GetDbl(key As String) As Double',
+            '        Return 0',
+            '    End Function',
+            '    Public Sub SetDbl(key As String, v As Double)',
+            '    End Sub',
+            'End Module', ''].join('\r\n'));
+        const gprPath = path.join(ws.app, 'Project.gpr');
+        const gprText = fs.readFileSync(gprPath, 'utf8');
+        const project: DeployProjectInfo = { gprPath, gprText, gprInfo: parseGpr(gprText), folderName: 'App', projectName: 'App' };
+        const target = {
+            directActive: true, ftpProjectDir: '/GPL/App',
+            libraryPlan: { uploads: [{ raw: 'PaL', localDir: ws.pal, remoteDir: '/GPL/PaL' }], covered: [], embedded: [], skipped: [], unresolved: [] },
+        } as unknown as DeployTarget;
+        const ctx = fakeContext(ws.app, { removeUnusedMembers: true }, ip);
+        const prepared = preparePreprocess(ctx, project, target)!;
+        const staged = fs.readFileSync(path.join(prepared.uploadDirFor(ws.pal), 'Core_Parse.gpl'), 'utf8');
+        assert.ok(staged.includes('ParseLine'));
+        assert.ok(!staged.includes('GetDbl') && !staged.includes('SetDbl'));
+        assert.strictEqual(staged.split('\r\n').length, 10, '줄 수 유지');
+        const names = ctx.result.preprocess!.removedMembers!.filter(m => m.container === 'pra' || m.container === 'PRA').map(m => m.name).sort();
+        assert.deepStrictEqual(names, ['GetDbl', 'SetDbl']);
     } finally {
         fs.rmSync(ws.projects, { recursive: true, force: true });
         fs.rmSync(preprocessStageDir(ip, ''), { recursive: true, force: true });

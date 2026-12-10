@@ -100,6 +100,13 @@ export function commandFailureResult(command, err) {
       recommendedAction: '메모리 상태와 /GPL 잔존 파일을 검토하고 사용자 동의 후 정리할 것. Unload는 수 분간 명령 채널을 막을 수 있다. 자동 재시도하지 말 것.' };
   }
 
+  // 창이 미연결이고 마지막 대상이 GPL_HOST 와 다르다 — 사용자를 부르지 않고 AI 가 connect_controller 로 풀 수 있다(host 명시, 자동 연결 금지).
+  if (outcome === SEND_OUTCOME_NOT_SENT && err?.code === 'extension-disconnected') {
+    result.reason = 'extension-disconnected';
+    result.controllerHealth = 'unaffected-by-this-command';
+    result.recommendedAction = `call connect_controller — ${err.preSendCause?.nextStep ?? '창을 연결한 뒤 다시 보낼 것'}`;
+    return result;
+  }
   if (outcome === SEND_OUTCOME_NOT_SENT) {
     result.reason = 'not-sent';
     result.controllerHealth = 'unaffected-by-this-command';

@@ -53,7 +53,8 @@ test('미연결 창: 마지막 IP 가 GPL_HOST 와 다르면 extension-disconnec
   assert.equal(w.reason, 'extension-disconnected');
   assert.equal(w.windowIp, '192.168.0.102');
   assert.equal(w.configuredHost, '192.168.0.1');
-  assert.equal(w.nextStep, 'VS Code 에서 GPL 연결');
+  assert.match(w.nextStep, /connect_controller \{host:"192\.168\.0\.102"\}/);
+  assert.match(w.nextStep, /expectSerial/);
   assert.match(w.detail, /192\.168\.0\.102/);
   assert.match(w.detail, /192\.168\.0\.1 /);
 });
@@ -162,4 +163,73 @@ test('semver 비교와 서버·확장 버전 경고', () => {
   assert.equal(w.relation, 'server-older');
   assert.match(w.detail, /\/mcp/);
   assert.equal(serverVersionWarning('0.28.0', '0.27.16').relation, 'server-newer');
+});
+
+// ── 2026-12-10: 1402 점유 창 · 옵션 경고 · 배포 창 상태 ───────────────────────
+import {
+  findConsoleHolder, consoleHeldResult, unsupportedOptionWarnings, deployWindowState,
+} from '../src/routing.js';
+
+const win = (id, extra = {}) => ({ extensionInstanceId: id, ip: '192.168.0.1', port: 1402, connected: false, workspace: id, since: 1, ...extra });
+
+test('findConsoleHolder: 같은 ip:port 에 연결된 다른 창만 점유로 본다', () => {
+  const v2 = win('e57a', { workspace: 'V2' });
+  const gl = win('1912', { workspace: 'GPL_language', connected: true, since: 2 });
+  assert.equal(findConsoleHolder([v2, gl], { excludeId: 'e57a', ip: '192.168.0.1', port: 1402 }).extensionInstanceId, '1912');
+  // 자기 자신·미연결·다른 IP·다른 포트는 점유가 아니다
+  assert.equal(findConsoleHolder([gl], { excludeId: '1912', ip: '192.168.0.1', port: 1402 }), null);
+  assert.equal(findConsoleHolder([v2], { excludeId: 'x', ip: '192.168.0.1', port: 1402 }), null);
+  assert.equal(findConsoleHolder([gl], { excludeId: 'e57a', ip: '192.168.0.2', port: 1402 }), null);
+  assert.equal(findConsoleHolder([gl], { excludeId: 'e57a', ip: '192.168.0.1', port: 1403 }), null);
+  // connected 필드가 없는 옛 presence 는 모름 = 점유 아님
+  assert.equal(findConsoleHolder([{ ...gl, connected: undefined }], { excludeId: 'e57a', ip: '192.168.0.1' }), null);
+  assert.equal(findConsoleHolder([gl], { excludeId: 'e57a' }), null);
+});
+
+test('consoleHeldResult: 점유 창 id·workspace 와 선택지를 이름으로 준다(CONTROLLER_UNVERIFIED 가 아님)', () => {
+  const v2 = win('e57a', { workspace: 'V2' });
+  const gl = win('1912', { workspace: 'GPL_language', connected: true });
+  const r = consoleHeldResult({ window: v2, holder: gl, ip: '192.168.0.1', port: 1402, action: 'deploy' });
+  assert.equal(r.error, 'CONSOLE_HELD_BY_OTHER_WINDOW');
+  assert.equal(r.sent, false);
+  assert.equal(r.outcome, 'not-sent');
+  assert.equal(r.heldBy.extensionInstanceId, '1912');
+  assert.equal(r.heldBy.workspace, 'GPL_language');
+  assert.equal(r.window.extensionInstanceId, 'e57a');
+  assert.match(r.detail, /GPL_language/);
+  assert.match(r.detail, /제어기 이상이 아니다/);
+  assert.equal(r.recovery.retryCurrentCommand, false);
+  assert.ok(r.recovery.options.some((o) => /deploy_project/.test(o) && /extensionInstanceId:"1912"/.test(o)), '배포를 점유 창에 넘기는 선택지');
+  assert.ok(r.recovery.options.some((o) => /gpl\.ai\.debug\.disconnect/.test(o) && /connect_controller/.test(o)), '점유 창 연결 해제 → 연결 선택지');
+  // connect 에서는 배포 선택지가 빠진다
+  const c = consoleHeldResult({ window: v2, holder: gl, ip: '192.168.0.1', port: 1402, action: 'connect' });
+  assert.ok(!c.recovery.options.some((o) => /deploy_project/.test(o)));
+});
+
+test('unsupportedOptionWarnings: 옛 확장은 preprocess 를 모른다고 알린다', () => {
+  const w = unsupportedOptionWarnings({ preprocess: { stripComments: true } }, '0.18.1');
+  assert.equal(w.length, 1);
+  assert.match(w[0], /v0\.18\.1/);
+  assert.match(w[0], /preprocess/);
+  assert.match(w[0], /0\.27\.14/);
+  // 지원하는 판·안 보낸 옵션·끈(false) 옵션·버전 불명은 경고하지 않는다
+  assert.deepEqual(unsupportedOptionWarnings({ preprocess: { stripComments: true } }, '0.27.14'), []);
+  assert.deepEqual(unsupportedOptionWarnings({ preprocess: {} }, '0.27.21'), []);
+  assert.deepEqual(unsupportedOptionWarnings({ preprocess: undefined }, '0.18.1'), []);
+  assert.deepEqual(unsupportedOptionWarnings({ preprocess: false }, '0.18.1'), []);
+  assert.deepEqual(unsupportedOptionWarnings({ preprocess: {} }, undefined), []);
+  assert.deepEqual(unsupportedOptionWarnings({ preprocess: {} }, 'dev'), []);
+  assert.deepEqual(unsupportedOptionWarnings(null, '0.18.1'), []);
+});
+
+test('deployWindowState: 배포 뒤에도 미연결이면 consoleKept:false 와 connect_controller 안내', () => {
+  const before = win('w', { connected: false });
+  const s = deployWindowState(before, win('w', { connected: false }));
+  assert.equal(s.consoleKept, false);
+  assert.match(s.nextStep, /connect_controller/);
+  assert.equal(deployWindowState(before, win('w', { connected: true })).consoleKept, true);
+  assert.equal(deployWindowState(before, win('w', { connected: true })).nextStep, null);
+  // after 를 못 찾으면 before 로, 필드가 없으면 모름(null)
+  assert.equal(deployWindowState(before, undefined).consoleKept, false);
+  assert.equal(deployWindowState({ extensionInstanceId: 'o' }, undefined).consoleKept, null);
 });

@@ -569,3 +569,77 @@ export class ReferenceScanSession {
         return added;
     }
 }
+
+/** 프로젝트 범위 폴백 스캔 입력 — 읽기·취소는 호출부가 주입한다(순수 모듈은 vscode 를 모른다). */
+export interface FallbackScanInput {
+    /** .gpr 순서의 후보 파일(fsPath). */
+    files: readonly string[];
+    /** 이미 스캔한 현재 문서 — 건너뛴다(대소문자 무시). */
+    currentPath: string;
+    /** 정의 파일 — 있으면 가장 먼저 본다. */
+    targetPath?: string;
+    word: string;
+    /** 텍스트에 `word` 가 없으면 파일 스캔을 건너뛸지(생성자 대상 등 단어가 패턴에 없는 계획은 끈다). */
+    prefilterByWord: boolean;
+    read: (fsPath: string) => Promise<string>;
+    isCancelled: () => boolean;
+    /** 한 번에 읽을 파일 수. */
+    concurrency?: number;
+    /** 파일 하나의 텍스트를 스캔한다. */
+    onFile: (fsPath: string, text: string) => void;
+}
+
+export interface FallbackScanResult {
+    scannedFiles: number;
+    unreadableFiles: number;
+    cancelled: boolean;
+}
+
+/** 정의 파일을 앞으로, 나머지는 원래 순서(.gpr 순)를 지키고 현재 문서는 뺀다. */
+export function orderFallbackFiles(files: readonly string[], currentPath: string, targetPath?: string): string[] {
+    const current = normalizePathKey(currentPath);
+    const target = targetPath ? normalizePathKey(targetPath) : undefined;
+    const rest = files.filter(f => normalizePathKey(f) !== current);
+    if (!target) {
+        return rest;
+    }
+    return [...rest.filter(f => normalizePathKey(f) === target), ...rest.filter(f => normalizePathKey(f) !== target)];
+}
+
+/**
+ * 폴백 스캔 — 파일을 제한 병렬로 읽고(순차 `await` 는 느려 취소에 걸린다) 결과는 순서대로 처리한다.
+ * 취소는 묶음 사이에서 확인하고 `cancelled` 로 알려 호출부가 "다 못 봄" 을 로그에 남기게 한다.
+ */
+export async function runFallbackScan(input: FallbackScanInput): Promise<FallbackScanResult> {
+    const ordered = orderFallbackFiles(input.files, input.currentPath, input.targetPath);
+    const width = Math.max(1, input.concurrency ?? 8);
+    const wordLower = input.word.toLowerCase();
+    const result: FallbackScanResult = { scannedFiles: 0, unreadableFiles: 0, cancelled: false };
+    for (let i = 0; i < ordered.length; i += width) {
+        if (input.isCancelled()) {
+            result.cancelled = true;
+            break;
+        }
+        const batch = ordered.slice(i, i + width);
+        const texts = await Promise.all(batch.map(async f => {
+            try {
+                return await input.read(f);
+            } catch {
+                return undefined;
+            }
+        }));
+        batch.forEach((f, k) => {
+            const text = texts[k];
+            if (text === undefined) {
+                result.unreadableFiles++;
+                return;
+            }
+            result.scannedFiles++;
+            if (input.prefilterByWord && !text.toLowerCase().includes(wordLower)) {
+                return;
+            }
+            input.onFile(f, text);
+        });
+    }
+    return result;
+}

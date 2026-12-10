@@ -7,6 +7,7 @@ import {
     planWorkspaceQueries,
     ReferenceScanSession,
     ReferenceSite,
+    runFallbackScan,
 } from '../../../language/analysis/referenceScan';
 import { GPLParser } from '../../../language/syntax/gplParser';
 import { resolveReferenceTargetSymbol } from '../../../language/analysis/referenceTarget';
@@ -410,4 +411,37 @@ test('참조 스캔: 함수 본문의 반환값 대입(`Scale = v * 2`)은 정�
     // 다른 파일의 같은 모양은 판정 대상(출현 판정)으로 넘어간다 — 여기서는 모듈 밖이라 걸러진다.
     const outside = session.scanSourceText({ fsPath: PUMP, uriKey: 'p', text: 'Scale = 1' }, /\bScale\b/gi, {});
     assert.strictEqual(outside, 0);
+});
+
+test('폴백 스캔: 모듈 상수 한정 참조는 .gpr 순서 3번째 이후 파일에서도 찾는다(정의 파일 + 참조 파일)', () => {
+    const files: Record<string, string> = {
+        'C:\\p\\Z1.gpl': 'Module Z1\nPublic Sub A()\nEnd Sub\nEnd Module',
+        'C:\\p\\Z2.gpl': 'Module Z2\nPublic Sub B()\nEnd Sub\nEnd Module',
+        'C:\\p\\Z3.gpl': 'Module Z3\nPublic Sub C()\nEnd Sub\nEnd Module',
+        'C:\\p\\Cfg.gpl': 'Module M\nPublic Const C As String = "x"\nEnd Module',
+        'C:\\p\\Use.gpl': 'Module U\nPublic Sub Run()\nDim s As String = M.C\nEnd Sub\nEnd Module',
+    };
+    const res = findReferencesPure(files, 'C:\\p\\Cfg.gpl', 1, 20, true);
+    assert.ok(res.locations.some(l => l.startsWith('Use.gpl:2:')), res.locations.join(', '));
+});
+
+test('폴백 스캔: 정의 파일을 먼저 읽고, 단어가 없는 파일은 스캔 콜백을 건너뛰며, 취소는 cancelled 로 알린다', async () => {
+    const files = ['C:\\p\\A.gpl', 'C:\\p\\B.gpl', 'C:\\p\\Def.gpl', 'C:\\p\\Cur.gpl', 'C:\\p\\E.gpl'];
+    const texts: Record<string, string> = {
+        'C:\\p\\A.gpl': 'nothing', 'C:\\p\\B.gpl': 'uses RIO1_IP', 'C:\\p\\Def.gpl': 'Const rio1_ip',
+        'C:\\p\\Cur.gpl': 'RIO1_IP', 'C:\\p\\E.gpl': 'RIO1_IP',
+    };
+    const scanned: string[] = [];
+    const base = {
+        files, currentPath: 'c:\\P\\cur.gpl', targetPath: 'C:\\p\\Def.gpl', word: 'RIO1_IP', prefilterByWord: true,
+        read: async (f: string) => texts[f], onFile: (f: string) => { scanned.push(f); },
+    };
+    const done = await runFallbackScan({ ...base, isCancelled: () => false, concurrency: 2 });
+    assert.deepStrictEqual(scanned, ['C:\\p\\Def.gpl', 'C:\\p\\B.gpl', 'C:\\p\\E.gpl']);
+    assert.deepStrictEqual(done, { scannedFiles: 4, unreadableFiles: 0, cancelled: false });
+
+    let calls = 0;
+    const cut = await runFallbackScan({ ...base, isCancelled: () => ++calls > 1, concurrency: 2 });
+    assert.strictEqual(cut.cancelled, true);
+    assert.strictEqual(cut.scannedFiles, 2);
 });

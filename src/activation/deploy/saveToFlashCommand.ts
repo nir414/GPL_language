@@ -1,10 +1,11 @@
 /**
- * `gpl.saveToFlash` — 로컬 프로젝트를 /flash/projects/<projectName>에 FTP 미러 저장만 수행하고(Stop/Unload/Load/Compile
+ * `gpl.saveToFlash` — 로컬 프로젝트(와 `gpl.deploy.uploadLibraries` 가 켜져 있으면 `ProjectLibrary` 라이브러리 폴더)를 /flash/projects/<이름>에 FTP 미러 저장만 수행하고(Stop/Unload/Load/Compile
  * 없음), `Sync` + 안정화로 전원 차단 안전 상태를 확인한다(controller/deployment/flashSafety.ts). 배포 잠금·작업 기록·
  * 취소 파일 계약을 deployService 를 거치지 않고 직접 잇는다. **사람 전용**(AI/자동화 거부). `deploy.ts` 에서 분할(2026-10-27).
  */
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { AI_BLOCKED_ERROR, aiBlockedDetail, findAiBlockedCommand } from '../../controller/automation/aiCommandPolicy';
 import { beginOperation, sweepOperations } from '../../controller/automation/operationStore';
@@ -12,6 +13,9 @@ import { getControllerConfig, sendCommandDetailed } from '../../controller/conne
 import { clearDeployCancellation, readDeployCancellation } from '../../controller/deployment/deployCancellation';
 import { describeDeployLock, getDeployLock } from '../../controller/deployment/deployLock';
 import { FLASH_SYNC_TIMEOUT_MS, waitForFlashSafe } from '../../controller/deployment/flashSafety';
+import { describeFlashSaveConfirm, planFlashSave } from '../../controller/deployment/flashSavePlan';
+import { resolveLibraryUploadPlan } from '../../controller/deployment/deployTargetStage';
+import type { LibraryUploadPlan } from '../../controller/deployment/libraryUploadPlan';
 import { isUploadCancelledError, mirrorProject } from '../../controller/files/ftpClient';
 import { getSyncManifest, recordSyncManifest } from '../../controller/files/syncManifest';
 import { readGprProjectName } from '../../controller/projects/projectPicker';
@@ -63,8 +67,32 @@ export function registerSaveToFlashCommand(ctx: DeployContext): void {
 			const cfg = getControllerConfig();
 			const projectName = readGprProjectName(projectDir) ?? path.basename(projectDir);
 			const remoteDir = `${cfg.ftpFlashProjectsPath}/${projectName}`;
+			// 라이브러리 — 배포(/GPL 직접 업로드)와 같은 resolveLibraryUploadPlan(ProjectLibrary 전이), 같은 설정 키(2026-12-04 수신함).
+			let libraryPlan: LibraryUploadPlan | undefined;
+			if (vscode.workspace.getConfiguration('gpl').get<boolean>('deploy.uploadLibraries', true) !== false) {
+				try {
+					const gprFile = fs.readdirSync(projectDir).find(f => f.toLowerCase().endsWith('.gpr'));
+					if (gprFile) {
+						const gprPath = path.join(projectDir, gprFile);
+						libraryPlan = resolveLibraryUploadPlan({ gprPath, gprText: fs.readFileSync(gprPath, 'utf8') }, projectDir, cfg.ftpFlashProjectsPath);
+					}
+				} catch (e: any) {
+					host.log(`[SaveToFlash] 라이브러리 계획 실패(프로젝트 폴더만 저장): ${e?.message ?? e}`);
+				}
+			}
+			const savePlan = planFlashSave({ projectDir, projectName, flashRoot: cfg.ftpFlashProjectsPath, libraryPlan });
+			const confirmText = describeFlashSaveConfirm(savePlan, cfg.ftpFlashProjectsPath);
+			if (confirmText) {
+				const pick = await vscode.window.showWarningMessage(`flash 에 저장합니다: ${projectName}`, { modal: true, detail: confirmText }, '저장');
+				if (pick !== '저장') {
+					host.log('[SaveToFlash] 확인 창에서 취소됨 — 업로드를 시작하지 않음');
+					return undefined;
+				}
+			}
 			outputChannel.show(true);
 			host.log(`[SaveToFlash] ${projectDir} → ftp://${cfg.ip}${remoteDir} (미러 동기화, Load/Compile 없음)`);
+			if (savePlan.libraries.length > 0) { host.log(`[SaveToFlash] 함께 저장할 라이브러리: ${savePlan.libraries.join(', ')}`); }
+			for (const n of savePlan.notSaved) { host.log(`[SaveToFlash] 저장하지 않는 라이브러리: ${n}`); }
 			// FTP 미러(원격 파일 삭제 포함) 중 autoOnSave/배포/MCP의 Compile·Start가 겹치지 않도록 배포 잠금에 포함.
 			// 프로젝트 선택·미저장 확인 UI가 끝난 뒤에 잡는다(UI 대기 중 잠금 금지, 이슈 #15).
 			const operation = beginOperation({
@@ -119,24 +147,35 @@ export function registerSaveToFlashCommand(ctx: DeployContext): void {
 				},
 			});
 			try {
-				const stats = await mirrorProject(cfg.ip, projectDir, remoteDir, {
-					// 크기만 같고 내용이 바뀐 파일을 스킵하지 않도록 직전 업로드 지문(SHA-1)을 함께 본다.
-					manifest: getSyncManifest(cfg.ip, remoteDir),
-					// deployService 를 거치지 않는 경로라 상태바 진행 바는 여기서 직접 잇는다(같은 표시 API).
-					onProgress: (event) => {
-						if (event.type === 'file') {
-							acquired.handle.heartbeat();
-							host.log(`[SaveToFlash] [${event.doneFiles}/${event.totalFiles}] ${event.file}`);
-						}
-						host.statusBar?.setUploadProgress(event, projectName);
-					},
-					onDelete: (file) => {
-						host.log(`[SaveToFlash] del ${file} (원격 전용 — 로컬에 없어 삭제)`);
-					},
-					isCancelled,
-				});
+				// 라이브러리 먼저, 프로젝트 마지막 — 중간에 실패해도 flash 의 프로젝트가 새 라이브러리 없이 새 판이 되지 않는다.
+				// 단계마다 원격 전용 파일 삭제는 그 폴더 안에서만(프로젝트 폴더와 같은 동작) — /flash/projects 자체는 건드리지 않는다.
+				const stats = { uploaded: 0, skipped: 0, deleted: 0, totalBytes: 0 };
+				const perStep: { label: string; remoteDir: string; uploaded: number; skipped: number; deleted: number }[] = [];
+				for (const step of savePlan.steps) {
+					const tag = step.kind === 'library' ? `라이브러리 ${step.label}` : step.label;
+					host.log(`[SaveToFlash] ${tag}: ${step.localDir} → ${step.remoteDir}`);
+					const one = await mirrorProject(cfg.ip, step.localDir, step.remoteDir, {
+						// 크기만 같고 내용이 바뀐 파일을 스킵하지 않도록 직전 업로드 지문(SHA-1)을 함께 본다.
+						manifest: getSyncManifest(cfg.ip, step.remoteDir),
+						// deployService 를 거치지 않는 경로라 상태바 진행 바는 여기서 직접 잇는다(같은 표시 API).
+						onProgress: (event) => {
+							if (event.type === 'file') {
+								acquired.handle.heartbeat();
+								host.log(`[SaveToFlash] [${event.doneFiles}/${event.totalFiles}] ${step.kind === 'library' ? `${step.label}\\` : ''}${event.file}`);
+							}
+							host.statusBar?.setUploadProgress(event, step.label);
+						},
+						onDelete: (file) => {
+							host.log(`[SaveToFlash] del ${step.kind === 'library' ? `${step.label}\\` : ''}${file} (원격 전용 — 로컬에 없어 삭제)`);
+						},
+						isCancelled,
+					});
+					recordSyncManifest(cfg.ip, step.remoteDir, one.manifest);
+					stats.uploaded += one.uploaded; stats.skipped += one.skipped; stats.deleted += one.deleted; stats.totalBytes += one.totalBytes ?? 0;
+					perStep.push({ label: step.label, remoteDir: step.remoteDir, uploaded: one.uploaded, skipped: one.skipped, deleted: one.deleted });
+					host.log(`[SaveToFlash] ${tag} 완료: ${one.uploaded} sent, ${one.skipped} skipped, ${one.deleted} deleted (${step.remoteDir})`);
+				}
 				host.statusBar?.endUpload({ ok: true, summary: stats });
-				recordSyncManifest(cfg.ip, remoteDir, stats.manifest);
 
 				// 변경 파일이 0개여도 Sync를 보낸다. 직전 시도의 안전 상태 미확인 경고가 남아 있을 수 있으므로,
 				// 실제 Disk Busy=0을 확인하지 않고 새 no-op 저장이 경고를 지우게 하지 않는다.
@@ -164,10 +203,10 @@ export function registerSaveToFlashCommand(ctx: DeployContext): void {
 				host.statusBar?.setFlashSafety(undefined);
 				host.log(`[SaveToFlash] 완료(Sync + 안전 대기 확인): ${stats.uploaded} sent, ${stats.skipped} skipped, ${stats.deleted} deleted`);
 				vscode.window.showInformationMessage(
-					`flash 저장·안전 확인 완료: ${remoteDir} (${stats.uploaded} 업로드, ${stats.skipped} 스킵${stats.deleted ? `, ${stats.deleted} 삭제` : ''})`
+					`flash 저장·안전 확인 완료: ${remoteDir}${savePlan.libraries.length > 0 ? ` + 라이브러리 ${savePlan.libraries.join(', ')}` : ''} (${stats.uploaded} 업로드, ${stats.skipped} 스킵${stats.deleted ? `, ${stats.deleted} 삭제` : ''})`
 				);
 				await host.controllerTree?.refreshAll();
-				operation.complete({ success: true, projectName, remoteProjectPath: remoteDir, uploadStats: stats });
+				operation.complete({ success: true, projectName, remoteProjectPath: remoteDir, uploadStats: stats, ...(perStep.length > 1 ? { flashMirrors: perStep } : {}) });
 			} catch (err: any) {
 				host.statusBar?.endUpload({ ok: false, message: err?.message ?? String(err) });
 				// FTP 실패도 파일 일부가 이미 쓰였을 수 있고, 이전 시도의 안전 미확인 경고가 남아 있을 수도 있다.

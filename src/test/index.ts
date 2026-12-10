@@ -71,6 +71,7 @@ import './controller/files/ftpClient.test';
 import './controller/files/basicFtpCompat.test';
 import './controller/deployment/uploadProgress.test';
 import './controller/deployment/libraryUploadPlan.test';
+import './controller/deployment/flashSavePlan.test';
 import './controller/deployment/deployPreprocess.test';
 import './controller/deployment/libraryProvenance.test';
 import './views/statusbar/uploadProgressBar.test';

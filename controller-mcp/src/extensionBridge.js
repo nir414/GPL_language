@@ -167,7 +167,8 @@ export function hostMismatchFix(hm) {
   return `살아 있는 확장 창은 ${ips.join(', ')} 에 연결돼 있고 이 MCP 가 보는 제어기는 ${hm?.mcp} 다 — 확장 미실행이 아니라 주소 불일치다. `
     + '최신 MCP 서버는 확장 창의 연결 주소를 자동으로 따르므로 GPL_BRIDGE=off(직접 접속 고정)인지 확인하고, '
     + `직접 접속이 의도라면 GPL_HOST 를 ${target} 로 바꾼 뒤 /mcp 로 재연결할 것. `
-    + '파일 수정 없이 이 세션만 창을 고르려면 extension_resolve {extensionInstanceId} 로 창을 고정한다.';
+    + '파일 수정 없이 이 세션만 창을 고르려면 extension_resolve {extensionInstanceId} 로 창을 고정한다. '
+    + `(mcp 의 ${hm?.mcp} 는 MCP 에 설정된 GPL_HOST 값일 뿐 확장 창의 대상이 아니다 — 이 불일치 표시가 연결이 끊긴 이유를 뜻하지는 않는다.)`;
 }
 
 /** 레거시(IP) 큐를 맡은 인스턴스 — 확장 `electLeaderInstanceId` 와 같은 규칙(가장 먼저 뜬 것, 동률이면 id 순). */

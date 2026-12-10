@@ -40,7 +40,7 @@ import { isNotRunnableStartFailure } from '../commands/unloadRisk';
 import { attachCompileErrorHints } from './compileErrorHints';
 import { getDeployLock, describeDeployLock, DeployLockHandle, DeployLockRecord } from './deployLock';
 import { KeyedSerialQueue } from './deployQueue';
-import { DEPLOY_UPLOAD_TIMEOUT_RECOVERY, deployFailureRecovery } from '../automation/automationRecovery';
+import { DEPLOY_UPLOAD_CONNECTION_LOST_RECOVERY, DEPLOY_UPLOAD_TIMEOUT_RECOVERY, deployFailureRecovery } from '../automation/automationRecovery';
 import { beginOperation, findActiveByIdempotencyKey, sweepOperations, OperationHandle, OperationRecord } from '../automation/operationStore';
 import { clearDeployCancellation, readDeployCancellation } from './deployCancellation';
 import { getLibraryProvenance, recordCompiled, recordLibraryProvenance } from './deployRecord';
@@ -275,6 +275,7 @@ function finishOperation(operation: OperationHandle, result: DeployResult | unde
         ...(result.uploadStats ? { uploadStats: result.uploadStats } : {}),
         // 라이브러리(ProjectLibrary) 업로드 — 응답에는 있고 기록에만 빠져 다른 세션이 "라이브러리 없이 컴파일"로 오판한 사건(2026-11-05).
         ...(result.libraryUploads && result.libraryUploads.length > 0 ? { libraryUploads: result.libraryUploads } : {}),
+        ...(result.partialUpload ? { partialUpload: result.partialUpload } : {}),
         // 배포 전처리(주석 제거·미사용 제외) — 무엇을 줄여 무엇을 올렸는지. /GPL 사본이 원본과 다르다는 사실의 기록이다.
         ...(result.preprocess ? { preprocess: result.preprocess } : {}),
         // 라이브러리 출처(SVN)·업로드 집합 해시·배포 전 검사 — "어느 버전 라이브러리로 컴파일했나"를 기록에서 뽑는다(수신함 2026-11-12 v2 §2·§3).
@@ -348,11 +349,13 @@ function finishOperation(operation: OperationHandle, result: DeployResult | unde
         return;
     }
     // 업로드 중 FTP 타임아웃 — 곧바로 같은 배포를 되풀이하면 채널 교란을 키운다(2026-11-05). 먼저 관측하게 한다.
-    const uploadTimeout = deployFailureRecovery(result.failedPhase, result.failedStatusMessage) === DEPLOY_UPLOAD_TIMEOUT_RECOVERY;
+    const failureRecovery = deployFailureRecovery(result.failedPhase, result.failedStatusMessage);
+    const uploadTimeout = failureRecovery === DEPLOY_UPLOAD_TIMEOUT_RECOVERY || failureRecovery === DEPLOY_UPLOAD_CONNECTION_LOST_RECOVERY;
     operation.fail({
         code: result.failedPhase ? `DEPLOY_${result.failedPhase}` : 'OPERATION_FAILED',
         message: (result.failedStatusMessage ?? `배포가 ${result.failedPhase ?? '알 수 없는 단계'} 에서 중단됐습니다.`)
-            + (uploadTimeout ? ' — 같은 배포를 곧바로 다시 보내지 말고 controller_status 로 먼저 관측하세요.' : ''),
+            + (uploadTimeout ? ' — 같은 배포를 곧바로 다시 보내지 말고 controller_status 로 먼저 관측하세요.' : '')
+            + (result.partialUpload ? ` ${result.partialUpload.note}` : ''),
         retryable: result.failedPhase !== 'COMPILE' && !uploadTimeout,
         retryMode: result.failedPhase === 'COMPILE' ? 'NONE' : uploadTimeout ? 'CHECK_OPERATION' : 'RETRY_SAME_REQUEST',
         // 업로드/Compile 은 제어기 상태를 바꾼다 — 같은 요청을 그대로 되풀이해도 되는지는 단계에 달렸다.

@@ -31,6 +31,7 @@ import { snapshotProjectFiles } from './deployRecordCore';
 import type { FileStamp } from './deployRecordCore';
 import {
     describePreprocessOptions,
+    describeUnreachableLibraryFiles,
     ensureTrailingNewline,
     isPreprocessActive,
     planMemberShake,
@@ -129,6 +130,28 @@ export function preparePreprocess(ctx: DeployContext, project: DeployProjectInfo
         result.precheckWarnings.push(note);
         return notApplied(note);
     }
+}
+
+/**
+ * 미사용 제외가 꺼져 있어도 도달성 판정으로 "닿지 않는 라이브러리 파일"을 세어 `precheckWarnings` 에 정보로 남긴다(2026-11-17 Sample Prep 수신함 §1).
+ * 파일을 바꾸거나 올리는 것에는 관여하지 않는다. direct 전체 업로드가 아니거나 판정을 못 하면(그룹·내장형·읽기 실패) 아무것도 남기지 않는다.
+ * 비용은 전처리가 켜졌을 때의 도달성 판정과 같다(소스를 한 번 읽는다) — 실패는 삼킨다.
+ */
+export function adviseUnreachableLibraryFiles(ctx: DeployContext, project: DeployProjectInfo, target: DeployTarget): void {
+    const { options, result, host, pushTrace } = ctx;
+    if (!target.directActive || (options.changedFiles ?? []).length > 0) { return; }
+    try {
+        const opts = resolvePreprocessOptions(host.readPreprocessSetting?.(options.projectDir), project.projectName, options.preprocessOverride);
+        const roots: PreprocessRoot[] = [
+            { localDir: path.resolve(options.projectDir), remoteDir: target.ftpProjectDir },
+            ...(target.libraryPlan?.uploads ?? []).map(u => ({ localDir: path.resolve(u.localDir), remoteDir: u.remoteDir })),
+        ];
+        const exts = sourceExtensionsFrom(host.readSourceExtensionsSetting()).map(e => e.toLowerCase());
+        const isSource = (file: string): boolean => exts.includes(path.extname(file).toLowerCase());
+        const { shake } = planShakes(project, roots, { ...opts, excludeUnreachableLibraryFiles: true, removeUnusedMembers: false }, isSource);
+        const note = shake && !shake.skipped ? describeUnreachableLibraryFiles(shake.excluded) : undefined;
+        if (note) { result.precheckWarnings.push(note); pushTrace(`│ ℹ ${note}`); }
+    } catch { /* 정보용 — 배포를 막지 않는다 */ }
 }
 
 /** 미사용 제외(파일)·선언 단위 제거 계획 — 켜진 것만. 그래프는 한 번만 만든다. */

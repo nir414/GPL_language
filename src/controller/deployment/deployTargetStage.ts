@@ -51,7 +51,7 @@ export interface DeployTarget {
  * 이 배포에 함께 올릴 라이브러리 계획 — 라이브러리 그래프(재귀) 전체의 `ProjectLibrary` 참조와 컴파일 루트로 계산한다.
  * 디스크(.gpr)만 읽고 제어기는 건드리지 않는다. 해석 실패는 배포를 막지 않는다(계획 없음 = 종전 동작).
  */
-export function resolveLibraryUploadPlan(project: DeployProjectInfo, projectDir: string, remoteRoot: string): LibraryUploadPlan {
+export function resolveLibraryUploadPlan(project: Pick<DeployProjectInfo, 'gprPath' | 'gprText'>, projectDir: string, remoteRoot: string): LibraryUploadPlan {
     const graph = buildLibraryGraph(project.gprPath, project.gprText);
     const refs = [...graph.nodes.values()].flatMap(node => node.refs);
     const rootGpr = findCompileRootGpr(project.gprPath);

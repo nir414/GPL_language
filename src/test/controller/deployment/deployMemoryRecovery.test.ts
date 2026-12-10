@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import { test } from '../../harness';
 import {
     classifyUnloadReply,
+    lowMemoryAfterRecoveryNote,
     needsUnloadAfterStop,
     pickUnloadCandidates,
     planMemoryRecovery,
@@ -65,4 +66,16 @@ test('classifyUnloadReply: 완료·로드 안 됨·-750·실패·미확정을 �
     assert.strictEqual(classifyUnloadReply(st(-508, '*Project not loaded*'), true).kind, 'not-loaded');
     assert.deepStrictEqual(classifyUnloadReply(st(-701, 'x'), true), { kind: 'failed', code: -701, message: 'x' });
     assert.strictEqual(classifyUnloadReply('<STATUS>0', false).kind, 'unknown', '</STATUS> 없으면 실행 여부 모름');
+});
+
+test('lowMemoryAfterRecoveryNote: 회수 뒤에도 모자라고 Unload 하지 않은 프로젝트가 있을 때만 알린다(그룹만 남았거나 여유 충분이면 없음)', () => {
+    const skipped = [{ name: 'App', reason: '워크스페이스에 없어 성격을 모름' }, { name: 'PaL', reason: '그룹(라이브러리) — 그룹 Unload 는 제어기 정지 관측(2026-10-27)' }];
+    const note = lowMemoryAfterRecoveryNote(check('critical', 0.36), skipped)!;
+    assert.match(note, /0\.36 MB/);
+    assert.match(note, /App\(워크스페이스에 없어/);
+    assert.ok(!note.includes('PaL('));
+    assert.match(note, /같은 라이브러리를 쓰는 실행 프로젝트를 Unload 없이 연달아 Compile/);
+    assert.strictEqual(lowMemoryAfterRecoveryNote(check('ok', 9), skipped), undefined);
+    assert.strictEqual(lowMemoryAfterRecoveryNote(check('critical', 0.36), [skipped[1]]), undefined);
+    assert.strictEqual(lowMemoryAfterRecoveryNote(check('unknown', null), skipped), undefined);
 });

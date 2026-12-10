@@ -111,6 +111,20 @@ export function classifyUnloadReply(raw: string, statusComplete: boolean): Unloa
     return { kind: 'failed', code: st.code, message: st.message };
 }
 
+/**
+ * 회수를 마쳤는데도 여유가 경고 이하이고 Unload 하지 않은 프로젝트가 남았으면 그 사실을 알리는 문장(없으면 undefined).
+ * 근거(2026-12-07 Bio 수신함, 확장 0.18.1 실측): 같은 라이브러리를 쓰는 실행 프로젝트 둘을 Unload 없이 연달아 Compile 해 여유 0.36 MB 에서
+ * Compile 이 ECONNRESET 으로 끝나고 명령 콘솔이 6분 넘게 응답하지 않았다. 워크스페이스 밖 프로젝트는 성격을 몰라 자동으로 Unload 하지 않는다.
+ */
+export function lowMemoryAfterRecoveryNote(after: MemoryPrecheck, skipped: readonly SkippedUnload[]): string | undefined {
+    if (after.level !== 'warning' && after.level !== 'critical') { return undefined; }
+    const left = skipped.filter(s => !s.reason.startsWith('그룹'));
+    if (left.length === 0) { return undefined; }
+    return `메모리 회수 뒤에도 여유 메모리 ${after.freeMb ?? '?'} MB 입니다 — 자동으로 Unload 하지 않은 프로젝트: ${left.map(s => `${s.name}(${s.reason})`).join(', ')}. `
+        + '같은 라이브러리를 쓰는 실행 프로젝트를 Unload 없이 연달아 Compile 하면 메모리가 모자라 Compile 중 명령 콘솔이 끊긴 사례가 있습니다(실측 0.18.1, Bio 2026-12-07). '
+        + '불필요한 프로젝트를 Unload 한 뒤 다시 배포하세요.';
+}
+
 // ── 단계 ──────────────────────────────────────────────────────────────────
 
 export interface MemoryRecoveryOutcome {
@@ -231,6 +245,8 @@ export async function recoverMemoryBeforeUpload(ctx: DeployContext, target: Depl
         const after = await io.checkMemoryBeforeOperation(cfg);
         recovery.afterMb = after.freeMb;
         result.memoryPrecheck = after;
+        const lowNote = lowMemoryAfterRecoveryNote(after, recovery.skipped);
+        if (lowNote) { result.precheckWarnings.push(lowNote); pushTrace(`│ ⚠ ${lowNote}`); }
         pushTrace(`│ ♻ 메모리 회수: ${recovery.afterStopMb ?? '?'} MB → ${after.freeMb ?? '?'} MB (Unload ${recovery.unloaded.length}개${recovery.unloaded.length ? `: ${recovery.unloaded.join(', ')}` : ''})`);
     } catch { /* 보고용 */ }
     return { proceed: true, gate, targetUnloaded };

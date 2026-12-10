@@ -24,11 +24,12 @@ import type { UploadProgressEvent, UploadSummary } from './uploadProgress';
 import type { DeployContext } from './deployContext';
 import type { DeployProjectInfo } from './deployPrecheck';
 import type { DeployTarget } from './deployTargetStage';
+import { describePartialUpload } from './libraryUploadPlan';
 import type { LibraryUpload } from './libraryUploadPlan';
 import { stopGateLabelFor, uploadLockStageFor } from './deployModes';
 import { runStopGate } from './deployStopStage';
 import { recoverMemoryBeforeUpload } from './deployMemoryRecovery';
-import { preparePreprocess } from './deployPreprocessStage';
+import { adviseUnreachableLibraryFiles, preparePreprocess } from './deployPreprocessStage';
 import { recordUploadedLibrary } from './libraryPreflightStage';
 
 /** 업로드 작업의 결과 — 예외를 던지지 않고 돌려준다(Promise.all에서 다른 쪽을 끝까지 기다리기 위해). */
@@ -103,6 +104,7 @@ export async function runUploadAndStopPhase(ctx: DeployContext, project: DeployP
     // 변경 파일 경로(autoOnSave)도 같은 사본의 같은 상대 경로를 올린다(미사용 제외된 파일은 사본에 없어 건너뛴다).
     const prepared = preparePreprocess(ctx, project, target);
     ctx.preprocess = prepared;
+    if (!prepared?.options.excludeUnreachableLibraryFiles) { adviseUnreachableLibraryFiles(ctx, project, target); }
     const projectUploadDir = prepared?.uploadDirFor(options.projectDir) ?? options.projectDir;
     const uploadChangedFiles = prepared
         ? changedFiles.map(f => path.join(projectUploadDir, path.relative(options.projectDir, f)))
@@ -134,8 +136,11 @@ export async function runUploadAndStopPhase(ctx: DeployContext, project: DeployP
         host.emitUploadEvent({ kind: 'end', projectName, remoteDir: ftpProjectDir, ok: true, summary });
     };
     /** 업로드 작업 — 프로젝트 폴더, 이어서 함께 올릴 라이브러리. 예외를 던지지 않고 결과로 돌려준다(Promise.all에서 다른 쪽을 끝까지 기다리기 위해). */
+    let projectUploaded = false;
+    let failedLibrary: string | undefined;
     async function runUpload(): Promise<UploadOutcome> {
         const main = await runProjectUpload();
+        projectUploaded = main.ok;
         const libraries = target.libraryPlan?.uploads ?? [];
         if (!main.ok || libraries.length === 0) { return main; }
         const libs = await runLibraryUploads(libraries);
@@ -171,6 +176,7 @@ export async function runUploadAndStopPhase(ctx: DeployContext, project: DeployP
                 recordUploadedLibrary(ctx, lib, prepared?.uploadDirFor(lib.localDir) ?? lib.localDir);
                 pushTrace(`│ ✔ Library done: ${stats.uploaded} sent, ${stats.skipped} skipped (${lib.remoteDir})`);
             } catch (e: any) {
+                failedLibrary = lib.raw;
                 const cancelled = isUploadCancelledError(e) || isCancelled();
                 const message = cancelled
                     ? (cancellationStatus().reason ?? '업로드 취소')
@@ -256,6 +262,11 @@ export async function runUploadAndStopPhase(ctx: DeployContext, project: DeployP
         if (gate === 'proceed' && !options.skipStop) {
             pushTrace('│ ⚠ 쓰레드는 정지됨(Stop 완료) — 업로드 실패로 Compile은 하지 않습니다.');
         }
+        const partial = describePartialUpload({
+            projectUploaded, planned: (target.libraryPlan?.uploads ?? []).map(l => l.raw),
+            done: (result.libraryUploads ?? []).map(l => l.raw), failed: failedLibrary,
+        });
+        if (partial) { result.partialUpload = partial; pushTrace(`│ ⚠ ${partial.note}`); }
         result.failedPhase = 'UPLOAD';
         result.failedCommand = `Upload ${ftpProjectDir}`;
         result.failedStatusMessage = upload.message;

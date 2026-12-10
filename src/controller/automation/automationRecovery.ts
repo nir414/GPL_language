@@ -177,9 +177,26 @@ export const DEPLOY_UPLOAD_TIMEOUT_RECOVERY: RecoveryHint = {
         + 'controller_status 로 명령 콘솔·FTP 상태를 먼저 관측하고, 응답이 안정된 뒤 다시 시도할 것. 재부팅·전원 재투입은 사용자 확인 없이 권하지 말 것.',
 };
 
-/** 배포 실패의 복구 지시 — 단계 코드에 더해 업로드 타임아웃은 재시도를 막는다. */
+/**
+ * FTP 데이터·제어 소켓이 끊겼음을 뜻하는 메시지인가(`read ECONNRESET (data socket)` 등). 2026-11-30 SamplePrep 수신함: 라이브러리 업로드 중 ECONNRESET 뒤
+ * 20 초 만에 같은 요청을 다시 보냈더니 명령 콘솔이 `ECONNREFUSED` 로 끊긴 상태였다.
+ */
+export function isFtpConnectionLostMessage(message: string | undefined): boolean {
+    return /ECONNRESET|ECONNREFUSED|EPIPE|ENETUNREACH|EHOSTUNREACH|socket hang up/i.test(message ?? '');
+}
+
+/** 업로드 단계의 연결 끊김 — 같은 요청을 다시 보내기 전에 연결 상태(확장 연결·명령 콘솔·핑)를 먼저 확인한다. */
+export const DEPLOY_UPLOAD_CONNECTION_LOST_RECOVERY: RecoveryHint = {
+    action: 'CHECK_OPERATION', retryCurrentCommand: false, safeToRepeat: false,
+    detail: '업로드 중 제어기와의 연결이 끊겼다(ECONNRESET 등). **같은 배포를 곧바로 다시 보내지 말 것** — 확장 연결이 함께 끊겨 재시도가 CONTROLLER_UNVERIFIED 로 끝난 사례가 있다. '
+        + 'controller_status 로 확장 연결·명령 콘솔·FTP 상태를 먼저 확인하고 안정된 뒤 다시 보낼 것. /GPL 에 프로젝트·라이브러리가 반쯤 남았을 수 있다(결과의 partialUpload) — '
+        + '그 상태에서 Compile 하면 -508 일 수 있으니 끝까지 다시 올린 뒤에 할 것. 재부팅·전원 재투입은 사용자 확인 없이 권하지 말 것.',
+};
+
+/** 배포 실패의 복구 지시 — 단계 코드에 더해 업로드 타임아웃·연결 끊김은 재시도를 막는다. */
 export function deployFailureRecovery(failedPhase: string | undefined, message?: string): RecoveryHint {
     if (failedPhase === 'UPLOAD' && isFtpTimeoutMessage(message)) { return DEPLOY_UPLOAD_TIMEOUT_RECOVERY; }
+    if (failedPhase === 'UPLOAD' && isFtpConnectionLostMessage(message)) { return DEPLOY_UPLOAD_CONNECTION_LOST_RECOVERY; }
     return recoveryFor(deployPhaseCode(failedPhase));
 }
 

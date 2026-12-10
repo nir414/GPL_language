@@ -98,7 +98,7 @@ import { captureFilesFor, searchCapture } from './consoleCapture.js';
 import { readControllerClock, syncControllerClock, clockStatusField, summarizeClockSync } from './clock.js';
 import { deployTargetArgs, projectForCommand, resolveUnloadTarget, sessionTargetAfterDeploy, targetSourceOf } from './configuredTarget.js';
 import { debugSessionRefusal } from './debugSessionGuard.js';
-import { isUploadTimeoutFailure, uploadTimeoutRecovery } from './deployRecovery.js';
+import { isUploadConnectionLostFailure, isUploadTimeoutFailure, uploadConnectionLostRecovery, uploadTimeoutRecovery } from './deployRecovery.js';
 import {
   UNLOAD_RISK_REFUSAL,
   PROJECT_NOT_RUNNABLE,
@@ -2144,7 +2144,8 @@ function deployOutcome(mode, command, res) {
       compileErrors: r.compileErrors ?? [],
       provenance: r.provenance ?? null,
       failedStatusCode: r.failedStatusCode ?? null,
-      ...(isNotRunnableStartFailure(r.failedPhase, r.failedStatusCode) || isUploadTimeoutFailure(r.failedPhase, r.failedStatusMessage) ? { retryable: false } : {}),
+      ...(isNotRunnableStartFailure(r.failedPhase, r.failedStatusCode) || isUploadTimeoutFailure(r.failedPhase, r.failedStatusMessage) || isUploadConnectionLostFailure(r.failedPhase, r.failedStatusMessage) ? { retryable: false } : {}),
+      ...(r.partialUpload ? { partialUpload: r.partialUpload } : {}),
       recovery: deployPhaseRecovery(r.failedPhase, r.failedStatusCode, r.failedStatusMessage),
       result: r,
       ms: res.ms,
@@ -2175,6 +2176,7 @@ function deployOutcome(mode, command, res) {
 function deployPhaseRecovery(failedPhase, failedStatusCode, failedStatusMessage) {
   // 업로드 중 FTP 타임아웃(2026-11-05) — 일반 UPLOAD 의 "같은 요청 재시도" 대신 먼저 관측한다.
   if (isUploadTimeoutFailure(failedPhase, failedStatusMessage)) return uploadTimeoutRecovery();
+  if (isUploadConnectionLostFailure(failedPhase, failedStatusMessage)) return uploadConnectionLostRecovery();
   // -744 *Invalid start procedure* = ProjectStart 없는 그룹을 Start 했다. 같은 요청을 되풀이하면 그룹 Compile 만 또 일어난다.
   if (isNotRunnableStartFailure(failedPhase, failedStatusCode)) {
     return { action: 'RESOLVE_PROJECT', retryCurrentCommand: false, safeToRepeat: false, retryable: false,

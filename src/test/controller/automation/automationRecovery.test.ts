@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { test } from '../../harness';
-import { deployFailureRecovery, deployPhaseCode, hasRecovery, isFtpTimeoutMessage, recoveryCodes, recoveryFor } from '../../../controller/automation/automationRecovery';
+import { DEPLOY_UPLOAD_CONNECTION_LOST_RECOVERY, deployFailureRecovery, isFtpConnectionLostMessage, deployPhaseCode, hasRecovery, isFtpTimeoutMessage, recoveryCodes, recoveryFor } from '../../../controller/automation/automationRecovery';
 
 test('automationRecovery: 모르는 코드는 되풀이 금지 쪽으로 떨어진다', () => {
     const unknown = recoveryFor('SOMETHING_NEW');
@@ -76,4 +76,16 @@ test('deployFailureRecovery: 타임아웃이 아닌 업로드 실패·다른 단
     assert.deepStrictEqual(deployFailureRecovery(undefined), recoveryFor(undefined));
     assert.strictEqual(isFtpTimeoutMessage('connect ETIMEDOUT 192.168.0.1:21'), true);
     assert.strictEqual(isFtpTimeoutMessage(undefined), false);
+});
+
+test('deployFailureRecovery: 업로드 중 연결 끊김(ECONNRESET)은 같은 요청 재시도 대신 연결 상태 먼저 확인', () => {
+    const r = deployFailureRecovery('UPLOAD', '라이브러리 PaL 업로드 실패(/GPL/PaL): read ECONNRESET (data socket)');
+    assert.strictEqual(r, DEPLOY_UPLOAD_CONNECTION_LOST_RECOVERY);
+    assert.strictEqual(r.action, 'CHECK_OPERATION');
+    assert.strictEqual(r.retryCurrentCommand, false);
+    assert.strictEqual(r.safeToRepeat, false);
+    assert.match(r.detail, /controller_status/);
+    assert.strictEqual(isFtpConnectionLostMessage('connect ECONNREFUSED 192.168.0.103:1402'), true);
+    assert.strictEqual(isFtpConnectionLostMessage('550 DELE failed.'), false);
+    assert.deepStrictEqual(deployFailureRecovery('COMPILE', 'read ECONNRESET'), recoveryFor('DEPLOY_COMPILE'), '업로드 단계만');
 });

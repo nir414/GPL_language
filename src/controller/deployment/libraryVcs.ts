@@ -1,5 +1,5 @@
 /**
- * 라이브러리 폴더의 버전 관리(SVN) 출처 — `svn info`·`svn propget svn:externals`·`svn status -q` 출력을 해석해
+ * 라이브러리 폴더의 버전 관리(SVN) 출처 — `svn info`·`svn propget svn:externals`·`svn status -q --xml` 출력을 해석해
  * "이 라이브러리가 어디서 왔고, 고정(pinned)인가 따라가기(following)인가, 로컬 수정이 있는가"를 만든다.
  * 해석은 순수 함수(캡처한 출력 문자열로 시험)이고, svn 실행은 주입한다(`SvnRunner`) — svn 이 없거나 실패하면 `null` 이고 배포는 계속된다.
  *
@@ -31,7 +31,7 @@ export interface LibraryVcsInfo {
     mode: LibraryVcsMode;
     /** externals 가 고정한 revision(pinned 일 때). */
     peg?: number;
-    /** 커밋하지 않은 로컬 변경 파일 수(`svn status -q`, externals·무시 항목 제외). */
+    /** 커밋하지 않은 로컬 변경 파일 수(`svn status -q --xml`, externals·무시 항목 제외). */
     modifiedFiles: number;
     /** `svn status` 가 실패했거나 시간 안에 끝나지 않았다 — `modifiedFiles: 0` 은 "변경 없음"이 아니라 "모름"이다. */
     statusUnknown?: true;
@@ -148,23 +148,46 @@ export function normalizeSvnUrl(url: string): string {
 
 export interface StatusSummary { count: number; files: string[] }
 
+const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function decodeXml(text: string): string {
+    return text.replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g, (_m, dec: string | undefined, hex: string | undefined, name: string | undefined) => {
+        if (name) { return XML_ENTITIES[name]; }
+        const code = dec !== undefined ? Number(dec) : Number.parseInt(hex ?? '0', 16);
+        try { return String.fromCodePoint(code); } catch { return ''; }
+    });
+}
+
+/** 변경으로 세는 `wc-status item` 값 — externals(external)·무시(ignored)·버전 관리 밖(unversioned)·변경 없음(normal)은 세지 않는다. */
+const CHANGED_ITEMS = new Set(['modified', 'added', 'deleted', 'replaced', 'conflicted', 'missing', 'incomplete', 'obstructed']);
+
 /**
- * `svn status -q` 출력에서 변경 항목을 센다. 첫 두 칸(항목·속성 상태)이 M·A·D·R·C·!·~ 인 줄만 센다 — externals(`X`)·
- * 무시(`I`)·`Performing status on external item` 안내 줄은 센 것이 아니다. 경로는 8번째 칸 뒤.
+ * `svn status -q --xml` 출력에서 변경 항목을 센다. XML 은 인코딩이 UTF-8 로 고정이라 콘솔 코드 페이지(한글 Windows 의 CP949)에 흔들리지
+ * 않는다(2026-11-20 Bio 보고: 텍스트 출력의 한글 경로가 깨졌다). 항목 상태(item)가 변경이거나 속성 상태(props)가 modified·conflicted 인 항목만 센다.
+ * 경로는 `baseDir`(라이브러리 폴더) 기준 상대 경로로 줄인다 — 경고가 짧아지고 절대 경로의 인코딩과도 무관해진다.
  */
-export function parseStatusQ(stdout: string): StatusSummary {
+export function parseStatusXml(stdout: string, baseDir?: string): StatusSummary {
     const files: string[] = [];
     let count = 0;
-    for (const line of stdout.split(/\r?\n/)) {
-        if (line.length < 9) { continue; }
-        const c0 = line[0];
-        const c1 = line[1];
-        const changed = 'MADRC!~'.includes(c0) || (c0 === ' ' && (c1 === 'M' || c1 === 'C'));
-        if (!changed) { continue; }
+    const re = /<entry\s+path="([^"]*)"\s*>([\s\S]*?)<\/entry>/g;
+    for (let m = re.exec(stdout); m; m = re.exec(stdout)) {
+        const ws = /<wc-status\b([^>]*)>/.exec(m[2]);
+        if (!ws) { continue; }
+        const item = /\bitem="([^"]*)"/.exec(ws[1])?.[1] ?? '';
+        const props = /\bprops="([^"]*)"/.exec(ws[1])?.[1] ?? '';
+        if (!CHANGED_ITEMS.has(item) && props !== 'modified' && props !== 'conflicted') { continue; }
         count++;
-        if (files.length < MODIFIED_LIST_LIMIT) { files.push(line.slice(8).trim()); }
+        if (files.length < MODIFIED_LIST_LIMIT) { files.push(relativeToBase(decodeXml(m[1]), baseDir)); }
     }
     return { count, files };
+}
+
+/** `baseDir` 아래의 경로면 `baseDir` 이후(라이브러리 폴더 이름 포함)만 남긴다 — `…\\projects\\PaL\\A.gpl` → `PaL\\A.gpl`. 밖이면 원문. */
+function relativeToBase(p: string, baseDir?: string): string {
+    if (!baseDir) { return p; }
+    const root = path.dirname(path.resolve(baseDir));
+    const rel = path.relative(root, path.resolve(root, p));
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : p;
 }
 
 /** 라이브러리 이름(폴더 이름)의 버전 표기 — URL 에서 라이브러리 폴더의 바로 위 폴더 이름(`…/Lib/v2/PaL` → `v2`). */
@@ -233,8 +256,8 @@ export async function collectLibraryVcs(libDir: string, run: SvnRunner): Promise
             expectedUrl = resolveExternalUrl(ext.entry.url, ext.holderUrl, root);
         }
 
-        const status = await run(['status', '-q', svnTarget(dir)], cwd);
-        const summary = status.ok ? parseStatusQ(status.stdout) : { count: 0, files: [] };
+        const status = await run(['status', '-q', '--xml', svnTarget(dir)], cwd);
+        const summary = status.ok ? parseStatusXml(status.stdout, dir) : { count: 0, files: [] };
         return {
             kind: 'svn', url: normalizeSvnUrl(url), revision, mode,
             ...(peg !== undefined ? { peg } : {}),
